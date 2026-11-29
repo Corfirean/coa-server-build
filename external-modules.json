@@ -3,13 +3,13 @@
   "modules": {
     "squid": {
       "repository": "Zyth45/mod-playerbots",
-      "sha": "d3bb1f81509addd923bae2e0164b9ca94d485e97",
+      "sha": "aa3103af455e5c59c5dfc3466b696003514121a3",
       "patch": "patches/squid-coa-validation.patch",
       "patchSha256": "72c6bf5b10dbf550ee219f14dbf0cdd5a39bfae0d4b14cc229d01a440752d7ea"
     },
     "dungeon-clear": {
       "repository": "Zyth45/mod-dungeon-clear",
-      "sha": "c97fa2c6fc52483b58b4152c0941ee2a835d8cff",
+      "sha": "373e974fe8a7ed662051209022d8d9f0ed99fc4c",
       "patch": "patches/dungeon-clear-coa-validation.patch",
       "patchSha256": "0cdf4a5cfc7d9c489c594a30994bc3c7ef594cc9237bc4fcd4ac770b0fae10b8"
     },
