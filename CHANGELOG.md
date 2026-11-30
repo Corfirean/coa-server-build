@@ -8,6 +8,20 @@ Published releases and previews. Pre-release entries do not change the stable up
 
 Dates follow GitHub publication (UTC); legacy records retain their archived dates. Newest releases first.
 
+## 0.261130.129 (Pre-release) — 2026-11-30
+
+- Gilgoblin, Snagtooth and Titan racials from CoA Custom 2.0.6.
+- Dungeon Finder creatures match your level again with Content Scaling on.
+- Heirlooms need a level 60 character on the account, and Fel Commutation insures all slots.
+- Upstream class, quest, dungeon and Worldforged fixes up to 29 November.
+- Classic Heroic and Mythic dungeons are level 60 again.
+- SQUID Playerbots 3.3.1, Dungeon Clear 3.3.0 and Custom Races 2.0.6.
+- Updated Custom Races to 2.0.6.
+- Updated SQUID Playerbots to 3.3.1.
+- Updated the reviewed CoA upstream snapshot.
+
+[Release](https://github.com/Corfirean/coa-server-build/releases/tag/server-0.261130.129) · [Source changes](https://github.com/Corfirean/coa-server-build/compare/server-0.261125.124...server-0.261130.129)
+
 ## 0.261125.124 — 2026-11-25
 
 - The Twins' brother sits on the back of every Ghost Wolf and Travel Form look.
