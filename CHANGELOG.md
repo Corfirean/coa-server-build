@@ -8,7 +8,7 @@ Published releases and previews. Pre-release entries do not change the stable up
 
 Dates follow GitHub publication (UTC); legacy records retain their archived dates. Newest releases first.
 
-## 0.261130.129 (Pre-release) — 2026-11-30
+## 0.261130.129 — 2026-11-30
 
 - Gilgoblin, Snagtooth and Titan racials from CoA Custom 2.0.6.
 - Dungeon Finder creatures match your level again with Content Scaling on.
