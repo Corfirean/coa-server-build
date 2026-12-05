@@ -91,3 +91,35 @@ class ExternalModuleTests(unittest.TestCase):
                     external.definition()
             finally:
                 external.PIPELINE = previous
+
+    def test_a_module_without_a_patch_keeps_its_revision_and_a_clean_tree(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            pipeline = root / "pipeline"
+            (pipeline / "patches").mkdir(parents=True)
+            modules = {}
+            for name, folder in external.MODULE_FOLDERS.items():
+                target = root / "core/modules" / folder
+                target.mkdir(parents=True)
+                external.git(target, "init")
+                external.git(target, "config", "core.autocrlf", "false")
+                (target / "source.txt").write_bytes(b"original\n")
+                external.git(target, "add", "source.txt")
+                external.git(target, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                             "commit", "-m", "Fixture")
+                sha = external.git(target, "rev-parse", "HEAD").decode().strip()
+                modules[name] = dict(repository="test/fixture", sha=sha)
+            (pipeline / "external-modules.json").write_text(json.dumps(dict(schema=1, modules=modules)))
+            previous = external.PIPELINE
+            external.PIPELINE = pipeline
+            try:
+                external.prepare(root / "core")
+                (root / "core/modules/mod-playerbots/source.txt").write_bytes(b"unexpected\n")
+                with self.assertRaisesRegex(RuntimeError, "unexpected changes"):
+                    external.prepare(root / "core")
+                modules["squid"]["patchSha256"] = "0" * 64
+                (pipeline / "external-modules.json").write_text(json.dumps(dict(schema=1, modules=modules)))
+                with self.assertRaisesRegex(RuntimeError, "without a patch"):
+                    external.definition()
+            finally:
+                external.PIPELINE = previous

@@ -21,8 +21,9 @@ def freeze_external(components):
         if name == 'squid':
             if components[name]['sha'] != module['sha']:
                 raise RuntimeError('The selected SQUID revision needs validation patch compatibility review')
-            components[name]['patch'] = module['patch']
-            components[name]['patchSha256'] = module['patchSha256']
+            if 'patch' in module:
+                components[name]['patch'] = module['patch']
+                components[name]['patchSha256'] = module['patchSha256']
         else:
             components[name] = dict(module, ref=module['sha'])
 
