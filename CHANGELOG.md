@@ -8,6 +8,17 @@ Published releases and previews. Pre-release entries do not change the stable up
 
 Dates follow GitHub publication (UTC); legacy records retain their archived dates. Newest releases first.
 
+## 0.261206.137 (Pre-release) — 2026-12-06
+
+- One Lazy Thin's Kul Tiran keeps the Twin's own hair and beard.
+- Classic Hunters can shoot from level 1, and classic starting bars are filled.
+- SQUID Playerbots 3.4.2 and Custom Races 2.0.7.
+- Updated Custom Races to 2.0.7.
+- Updated SQUID Playerbots to 3.4.2.
+- Updated the reviewed CoA upstream snapshot.
+
+[Release](https://github.com/Corfirean/coa-server-build/releases/tag/server-0.261206.137) · [Source changes](https://github.com/Corfirean/coa-server-build/compare/server-0.261130.129...server-0.261206.137)
+
 ## 0.261130.129 — 2026-11-30
 
 - Gilgoblin, Snagtooth and Titan racials from CoA Custom 2.0.6.
