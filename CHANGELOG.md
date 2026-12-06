@@ -8,7 +8,7 @@ Published releases and previews. Pre-release entries do not change the stable up
 
 Dates follow GitHub publication (UTC); legacy records retain their archived dates. Newest releases first.
 
-## 0.261206.137 (Pre-release) — 2026-12-06
+## 0.261206.137 — 2026-12-06
 
 - One Lazy Thin's Kul Tiran keeps the Twin's own hair and beard.
 - Classic Hunters can shoot from level 1, and classic starting bars are filled.
