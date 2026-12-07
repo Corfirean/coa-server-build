@@ -8,6 +8,12 @@ Published releases and previews. Pre-release entries do not change the stable up
 
 Dates follow GitHub publication (UTC); legacy records retain their archived dates. Newest releases first.
 
+## 0.261207.140 (Pre-release) — 2026-12-07
+
+- The server starts again with SQUID Playerbots enabled.
+
+[Release](https://github.com/Corfirean/coa-server-build/releases/tag/server-0.261207.140) · [Source changes](https://github.com/Corfirean/coa-server-build/compare/server-0.261206.137...server-0.261207.140)
+
 ## 0.261206.137 — 2026-12-06
 
 - One Lazy Thin's Kul Tiran keeps the Twin's own hair and beard.
