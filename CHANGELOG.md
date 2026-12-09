@@ -8,6 +8,13 @@ Published releases and previews. Pre-release entries do not change the stable up
 
 Dates follow GitHub publication (UTC); legacy records retain their archived dates. Newest releases first.
 
+## 0.261209.141 (Pre-release) — 2026-12-09
+
+- The .ahbot GM commands work again when SQUID Playerbots is off.
+- Updated game clients can log in again.
+
+[Release](https://github.com/Corfirean/coa-server-build/releases/tag/server-0.261209.141) · [Source changes](https://github.com/Corfirean/coa-server-build/compare/server-0.261207.140...server-0.261209.141)
+
 ## 0.261207.140 — 2026-12-07
 
 - The server starts again with SQUID Playerbots enabled.
