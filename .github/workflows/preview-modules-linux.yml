@@ -163,7 +163,7 @@ jobs:
                 "$set_name.json" > /dev/null || { echo "$set_name: $id did not load"; exit 1; }
             done
           }
-          check companions companions content-scaling
+          check companions bots content-scaling
           check squid playerbots content-scaling
       - name: Built plugins and load reports
         if: always()
