@@ -546,6 +546,7 @@ jobs:
           } finally {
             $watch.Stop()
             $mode = if ($env:COA_BUILD_MODE) { $env:COA_BUILD_MODE } else { 'cold' }
+            New-Item -ItemType Directory -Force -Path .cache | Out-Null
             @{ mode = $mode; seconds = $watch.Elapsed.TotalSeconds; workers = $effectiveJobs; budgetSeconds = $budget } | ConvertTo-Json |
               Set-Content .cache/compilation-timing.json -Encoding utf8
             "Compilation and unit verification ($mode): $([Math]::Round($watch.Elapsed.TotalMinutes, 1)) minutes, $effectiveJobs workers." >> $env:GITHUB_STEP_SUMMARY
