@@ -1,0 +1,246 @@
+name: preview-package-linux
+# Linux counterpart of preview-package.yml. Builds a signed Linux Modules Preview server from a published stable
+# release:
+#   1. the Linux stable package of the same sources (build-linux.yml with the stable release lock's commits; it is
+#      unsigned and is NOT published, it only feeds this run),
+#   2. the Linux plugin host + SDK (preview-build-linux.yml, inside the pinned plugin builder image),
+#   3. derive-preview: the stable package with its core replaced by the plugin host, pinned to the stable manifest of
+#      step 1 by its hash, signed with the preview key, plus a preview-linux channel pointer.
+# A Linux preview package holds the whole server; the Manager's Docker installer installs it directly.
+# Publishing is a separate, explicit choice: a pre-release preview-linux-server-<version> and preview-linux.json on
+# the preview-channels branch. Windows previews, stable releases and the channels branch are never touched.
+
+on:
+  # A push of this file only registers the workflow for manual runs (every job is skipped).
+  push:
+    branches:
+      - 'preview/modules-v2'
+      - 'feat/linux-preview-**'
+    paths:
+      - '.github/workflows/preview-package-linux.yml'
+  workflow_dispatch:
+    inputs:
+      stable_version:
+        description: 'Stable release the preview is made from (e.g. 0.261130.129)'
+        required: true
+        type: string
+      preview_number:
+        description: 'Preview build of that stable release (1-99)'
+        default: '1'
+        type: string
+      core_ref:
+        description: 'Linux plugin host branch or commit (must contain the stable core commit, same SQL)'
+        default: 'feat/linux-preview-host'
+        type: string
+      builder_image:
+        description: 'Pinned plugin builder image (ghcr.io/...@sha256:...); empty = built here, test only, never published'
+        default: ''
+        type: string
+      manager_ref:
+        description: 'Manager branch with coa-release (derive-preview for Linux) and the preview key'
+        default: 'feat/linux-preview-manager'
+        type: string
+      min_manager_version:
+        description: 'Oldest preview Manager that may install it (the first one with Linux Modules Preview)'
+        default: '0.9.21'
+        type: string
+      publish:
+        description: 'Publish the pre-release and move the preview-linux channel to it'
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: preview-package-linux
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    name: Stable release and core
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      core: ${{ steps.v.outputs.core }}
+      bots: ${{ steps.v.outputs.bots }}
+      scaling: ${{ steps.v.outputs.scaling }}
+      squid: ${{ steps.v.outputs.squid }}
+      manager: ${{ steps.v.outputs.manager }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      STABLE: ${{ inputs.stable_version }}
+      N: ${{ inputs.preview_number }}
+      CORE_REF: ${{ inputs.core_ref }}
+      BUILDER_IMAGE: ${{ inputs.builder_image }}
+      PUBLISH: ${{ inputs.publish }}
+    steps:
+      - name: Version and the stable release's commits
+        id: v
+        run: |
+          set -euo pipefail
+          [[ "$STABLE" =~ ^0\.[0-9]{6}\.[0-9]+$ ]] || { echo "bad stable version $STABLE"; exit 1; }
+          [[ "$N" =~ ^[0-9]{1,2}$ ]] && [ "$N" -ge 1 ] || { echo "preview_number must be 1-99"; exit 1; }
+          if [ "$PUBLISH" = "true" ] && [[ ! "$BUILDER_IMAGE" =~ ^ghcr\.io/.+@sha256:[0-9a-f]{64}$ ]]; then
+            echo "Publishing needs the pinned builder image (ghcr.io/...@sha256:...): a locally built image is for tests only"; exit 1
+          fi
+          version="${STABLE}$(printf '%02d' "$N")"
+          gh release download "server-$STABLE" --repo "$GITHUB_REPOSITORY" -p release-lock.json -D lock
+          for c in core bots scaling squid manager; do
+            sha=$(jq -r ".components.$c.sha" lock/release-lock.json)
+            [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "no $c commit in the release lock"; exit 1; }
+            echo "$c=$sha" >> "$GITHUB_OUTPUT"
+          done
+          if gh release view "preview-linux-server-$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "preview-linux-server-$version already exists; choose another preview_number"; exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Linux preview $version from stable $STABLE"
+      - name: The plugin host carries the stable core and its SQL unchanged
+        env:
+          STABLE_CORE: ${{ steps.v.outputs.core }}
+        run: |
+          set -euo pipefail
+          git init -q core && cd core
+          git remote add origin https://github.com/Corfirean/azerothcore-wotlk-coa.git
+          git fetch -q --filter=blob:none origin "$CORE_REF"
+          host=$(git rev-parse FETCH_HEAD)
+          git fetch -q --filter=blob:none origin "$STABLE_CORE"
+          git merge-base --is-ancestor "$STABLE_CORE" "$host" || { echo "plugin host $host does not contain stable core $STABLE_CORE"; exit 1; }
+          if ! git diff --quiet "$STABLE_CORE" "$host" -- data/sql src/server/database; then
+            git diff --stat "$STABLE_CORE" "$host" -- data/sql src/server/database
+            echo "The plugin host changes SQL or database code relative to the stable core"; exit 1
+          fi
+          echo "plugin host $host contains stable core $STABLE_CORE with identical SQL"
+
+  stable:
+    name: Linux stable package (not published)
+    needs: resolve
+    uses: ./.github/workflows/build-linux.yml
+    with:
+      release_version: ${{ inputs.stable_version }}
+      core_ref: ${{ needs.resolve.outputs.core }}
+      bots_ref: ${{ needs.resolve.outputs.bots }}
+      scaling_ref: ${{ needs.resolve.outputs.scaling }}
+      squid_ref: ${{ needs.resolve.outputs.squid }}
+      manager_ref: ${{ needs.resolve.outputs.manager }}
+      publish_candidate: false
+
+  host:
+    needs: resolve
+    uses: ./.github/workflows/preview-build-linux.yml
+    with:
+      core_ref: ${{ inputs.core_ref }}
+      builder_image: ${{ inputs.builder_image }}
+
+  package:
+    name: Derive, sign and verify
+    needs: [resolve, stable, host]
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.resolve.outputs.version }}
+      STABLE: ${{ inputs.stable_version }}
+      CORE_SHA: ${{ needs.host.outputs.core_sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: builder
+      - uses: actions/checkout@v7
+        with:
+          repository: Corfirean/coa-server-manager
+          ref: ${{ inputs.manager_ref }}
+          path: _manager
+      - name: Build coa-release
+        run: cargo build --release -p coa-release --manifest-path _manager/Cargo.toml
+      - name: Signing key is the preview key
+        env:
+          COA_SIGNING_KEY: ${{ secrets.COA_PREVIEW_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          [ -n "$COA_SIGNING_KEY" ] || { echo "Add the COA_PREVIEW_SIGNING_KEY secret - unsigned previews are never produced."; exit 1; }
+          pub=$(_manager/target/release/coa-release public-key | tr -d '[:space:]')
+          [ "$pub" = "$(tr -d '[:space:]' < _manager/keys/preview-signing.pub)" ] || { echo "COA_PREVIEW_SIGNING_KEY does not match keys/preview-signing.pub"; exit 1; }
+          [ "$pub" != "$(tr -d '[:space:]' < _manager/keys/manifest-signing.pub)" ] || { echo "The preview key must differ from the stable key"; exit 1; }
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-package
+          path: _stable
+      - uses: actions/download-artifact@v4
+        with:
+          name: preview-core-linux
+          path: _pc
+      - name: Plugin host core
+        run: |
+          set -euo pipefail
+          unzip -q "$(ls _pc/coa-core-linux-*.zip | head -n1)" -d _core
+          ls -la _core
+      - name: Recommended modules from the stable release lock
+        run: |
+          set -euo pipefail
+          gh release download "server-$STABLE" --repo "$GITHUB_REPOSITORY" -p release-lock.json -D _lock
+          python3 -I builder/scripts/preview-recommended.py _lock/release-lock.json recommended.json
+      - name: Derive, sign, verify
+        env:
+          COA_SIGNING_KEY: ${{ secrets.COA_PREVIEW_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          tool=_manager/target/release/coa-release
+          # The stable package was built earlier in this run and is unsigned: pin it by its manifest's hash.
+          pin=$(sha256sum _stable/manifest.json | cut -d' ' -f1)
+          "$tool" derive-preview --stable _stable --core _core --recommended recommended.json --version "$VERSION" \
+            --core-commit "$CORE_SHA" --min-manager-version '${{ inputs.min_manager_version }}' \
+            --stable-manifest-sha256 "$pin" --out _out
+          "$tool" sign --dir _out
+          "$tool" verify --dir _out
+          snapshot=$(sha256sum _out/manifest.json | cut -d' ' -f1)
+          "$tool" sign-channel --channel preview-linux --version "$VERSION" --snapshot "$snapshot" --out preview-linux.json
+          cp recommended.json _out/recommended.json
+          ls -la _out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: preview-linux-package
+          path: |
+            _out/manifest.json
+            _out/manifest.json.sig
+            _out/*.tar.zst.*
+            _out/recommended.json
+            preview-linux.json
+          retention-days: 7
+          compression-level: 0
+
+  publish:
+    name: Publish pre-release and preview-linux pointer
+    needs: [resolve, host, package]
+    if: inputs.publish == true
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.resolve.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with:
+          name: preview-linux-package
+          path: pkg
+      - name: Pre-release preview-linux-server-<version>
+        run: |
+          set -euo pipefail
+          tag="preview-linux-server-$VERSION"
+          {
+            echo "Linux Modules Preview $VERSION, made from stable ${{ inputs.stable_version }}."
+            echo
+            echo "Plugin host core ${{ needs.host.outputs.core_sha }}, ABI \`${{ needs.host.outputs.abi_fingerprint }}\`."
+            echo "Builder image \`${{ inputs.builder_image }}\`."
+            echo "A complete server for the Manager's Docker installer; modules are built on the server's PC in the builder image."
+            echo "Signed with the preview key; stable Managers do not accept it."
+          } > notes.md
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --prerelease --latest=false \
+            --title "Linux Modules Preview $VERSION" --notes-file notes.md \
+            pkg/_out/manifest.json pkg/_out/manifest.json.sig pkg/_out/*.tar.zst.* pkg/_out/recommended.json
+      - name: Move the preview-linux channel
+        run: python3 -I scripts/publish-preview-pointer.py --repo "$GITHUB_REPOSITORY" --pointer pkg/preview-linux.json --channel preview-linux

@@ -39,6 +39,10 @@ on:
         type: string
         description: Repository whose `base` release holds the signed base package
         default: Corfirean/coa-server-build
+      publish_candidate:
+        type: boolean
+        description: Publish the unsigned package as a linux candidate release (off when a caller only needs the artifact)
+        default: true
     secrets:
       COA_SIGNING_KEY:
         required: false
@@ -68,6 +72,10 @@ on:
       base_repo:
         description: Repository whose `base` release holds the signed base package
         default: Corfirean/coa-server-build
+      publish_candidate:
+        description: Publish the unsigned package as a linux candidate release
+        type: boolean
+        default: true
 
 concurrency:
   group: build-linux
@@ -299,5 +307,6 @@ jobs:
           retention-days: 7
           compression-level: 0
       - name: Publish immutable Linux candidate
+        if: inputs.publish_candidate != false
         run: |
           python3 scripts/publish-candidate.py --dir _out --repo "$GITHUB_REPOSITORY" --tool _manager/target/release/coa-release --unsigned
