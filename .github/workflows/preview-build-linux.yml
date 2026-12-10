@@ -1,0 +1,134 @@
+name: preview-build-linux
+# Linux counterpart of preview-build.yml: the Modules Preview plugin host (worldserver + authserver) and the CoA
+# Plugin SDK from the same build, compiled inside the plugin builder image (docker/Dockerfile.plugin-builder) that the
+# Manager also compiles users' modules in. Proves the pair with a sample plugin loaded by worldserver --plugins-check.
+#
+# Until the builder image is published to GHCR (owner's OK) the job builds the image itself and uses its local id as
+# the toolchain identity; such a build is for testing only, its fingerprint differs from a published one.
+
+on:
+  push:
+    branches: ['feat/linux-preview-**']
+    paths:
+      - '.github/workflows/preview-build-linux.yml'
+      - 'scripts/preview-build-linux.sh'
+      - 'docker/Dockerfile.plugin-builder'
+  workflow_dispatch:
+    inputs:
+      core_ref:
+        description: Core branch or commit
+        default: feat/linux-preview-host
+        type: string
+      builder_image:
+        description: Pinned builder image (name@sha256:...); empty = build it here (test only)
+        default: ''
+        type: string
+  workflow_call:
+    inputs:
+      core_ref:
+        type: string
+        default: feat/linux-preview-host
+      builder_image:
+        type: string
+        default: ''
+    outputs:
+      core_sha:
+        value: ${{ jobs.host.outputs.core_sha }}
+      abi_fingerprint:
+        value: ${{ jobs.host.outputs.abi_fingerprint }}
+
+concurrency:
+  group: preview-build-linux-${{ inputs.core_ref || 'feat/linux-preview-host' }}
+  cancel-in-progress: false
+
+jobs:
+  host:
+    name: Linux plugin host + SDK
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    outputs:
+      core_sha: ${{ steps.meta.outputs.core_sha }}
+      abi_fingerprint: ${{ steps.meta.outputs.abi_fingerprint }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: builder
+      - uses: actions/checkout@v7
+        with:
+          repository: Corfirean/azerothcore-wotlk-coa
+          ref: ${{ inputs.core_ref || 'feat/linux-preview-host' }}
+          path: core
+          fetch-depth: 1
+      - uses: docker/setup-buildx-action@v3
+      - name: Builder image (pinned)
+        if: inputs.builder_image != ''
+        env:
+          IMAGE: ${{ inputs.builder_image }}
+        run: |
+          docker pull "$IMAGE"
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+      - name: Builder image (built here, test only)
+        if: inputs.builder_image == ''
+        uses: docker/build-push-action@v6
+        with:
+          context: builder/docker
+          file: builder/docker/Dockerfile.plugin-builder
+          load: true
+          tags: coa-plugin-builder:local
+          cache-from: type=gha,scope=coa-plugin-builder
+          cache-to: type=gha,scope=coa-plugin-builder,mode=max,ignore-error=true
+      - name: Local image identity
+        if: inputs.builder_image == ''
+        run: echo "IMAGE=coa-plugin-builder@$(docker image inspect --format '{{.Id}}' coa-plugin-builder:local)" >> "$GITHUB_ENV"
+      - name: Restore compiler cache
+        id: ccache
+        uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: preview-linux-host-${{ hashFiles('builder/docker/Dockerfile.plugin-builder') }}-${{ github.run_id }}
+          restore-keys: preview-linux-host-${{ hashFiles('builder/docker/Dockerfile.plugin-builder') }}-
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Build host, export SDK, verify the pair, load a sample plugin
+        run: |
+          mkdir -p .ccache out
+          run_image="$IMAGE"
+          [ "${{ inputs.builder_image }}" = "" ] && run_image=coa-plugin-builder:local
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -e CCACHE_DIR="$PWD/.ccache" -e CCACHE_MAXSIZE=4G -e CCACHE_BASEDIR="$PWD/core" -e CCACHE_COMPILERCHECK=content \
+            -e JOBS=4 \
+            -v "$PWD:$PWD" -w "$PWD" "$run_image" \
+            sh builder/scripts/preview-build-linux.sh core "$PWD/b" out "$IMAGE"
+      - name: Save compiler cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache
+          key: ${{ steps.ccache.outputs.cache-primary-key }}
+      - name: Metadata
+        id: meta
+        run: |
+          fp="$(jq -r .abiFingerprint out/pair.json)"
+          echo "core_sha=$(jq -r .coreCommit out/pair.json)" >> "$GITHUB_OUTPUT"
+          echo "abi_fingerprint=$fp" >> "$GITHUB_OUTPUT"
+          cat out/pair.json
+          (cd out/sdk && zip -qr ../core/plugin-sdk.zip .)
+          (cd out/core && zip -qr "../coa-core-linux-${fp:0:16}.zip" worldserver authserver plugin-sdk.zip)
+          ls -la out out/core
+      - name: Upload core + SDK pair
+        uses: actions/upload-artifact@v4
+        with:
+          name: preview-core-linux
+          path: |
+            out/*.zip
+            out/pair.json
+            out/plugins-check.json
+          retention-days: 14
+      - name: Upload debug symbols
+        uses: actions/upload-artifact@v4
+        with:
+          name: preview-core-linux-debug
+          path: out/core/*.debug
+          retention-days: 7
