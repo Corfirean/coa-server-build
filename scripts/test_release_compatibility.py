@@ -80,6 +80,12 @@ class CompatibilityTests(unittest.TestCase):
         self.assertEqual(result['sourceVersions'], ['0.261010.32', '0.261006.1'])
         self.assertNotIn('0.2.0', result['sourceDatabases'])
 
+    def test_latest_stable_policy_allows_base_plus_one_stable(self):
+        self.lock['upgradePolicy'] = 'latest-stable'
+        result = compatibility.matrix(self.manifest, self.lock, self.sources[:2], 'windows-x86_64')
+        self.assertEqual(result['sourceVersions'], ['0.261010.32'])
+        self.assertEqual(list(result['sourceDatabases'].keys()), ['0.261010.32'])
+
     def test_matrix_binds_all_revisions_and_upgrade_sources(self):
         result = compatibility.matrix(self.manifest, self.lock, self.sources, 'windows-x86_64')
         self.assertEqual(result['moduleCommits']['squid'], '4' * 40)

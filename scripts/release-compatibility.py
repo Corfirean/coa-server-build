@@ -19,7 +19,8 @@ def matrix(manifest, lock, sources, platform):
     if not re.fullmatch(r'\d+\.\d+(?:\.\d+)?', version):
         raise RuntimeError('Unknown custom race release version')
     versions = [source['version'] for source in sources]
-    if len(versions) < 3 or len(set(versions)) != len(versions) or any(not re.fullmatch(r'\d+\.\d+\.\d+', v) for v in versions):
+    min_versions = 2 if lock.get('upgradePolicy') == 'latest-stable' else 3
+    if len(versions) < min_versions or len(set(versions)) != len(versions) or any(not re.fullmatch(r'\d+\.\d+\.\d+', v) for v in versions):
         raise RuntimeError('Distinct upgrade sources are required: base and all published versions')
     if sources[0]['kind'] != 'base' or any(s['kind'] != 'update' for s in sources[1:]):
         raise RuntimeError('Upgrade sources must contain a signed base followed by updates')
@@ -32,7 +33,7 @@ def matrix(manifest, lock, sources, platform):
         if source['kind'] == 'update' and (not isinstance(schema, str) or not re.fullmatch('[0-9a-f]{64}', schema)):
             raise RuntimeError('Published update fixture needs a signed database schema contract')
         databases[source['version']] = {'manifestSha256': digest, 'schemaSha256': schema}
-    if lock.get('upgradePolicy') == 'recent-stable':
+    if lock.get('upgradePolicy') in ('recent-stable', 'latest-stable'):
         versions = versions[1:]
         databases = {version: databases[version] for version in versions}
     return {'schema': 1, 'platform': platform, 'coreCommit': revisions['core']['sha'],

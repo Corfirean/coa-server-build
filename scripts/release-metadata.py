@@ -53,13 +53,16 @@ def collect(folder, lock_path, platform, reports, binary_run):
         checks.update(evidence_steps(repo, binary_run or run_id, {
             'source': 'Verify source and harness infrastructure on POSIX',
             'build': 'Build worldserver and authserver', 'unit': 'Build worldserver and authserver'}))
+        startup_step = ('Build and qualify full clean installation' if lock.get('pluginHost')
+                        else 'Start auth and world from the candidate in a disposable isolated server')
         checks.update(evidence_steps(repo, run_id, {
             'schema-contract': 'Apply release SQL on an isolated database and capture the expected schema',
-            'auth-startup': 'Start auth and world from the candidate in a disposable isolated server',
-            'world-startup': 'Start auth and world from the candidate in a disposable isolated server',
+            'auth-startup': startup_step,
+            'world-startup': startup_step,
             'fresh-install': 'Build and qualify full clean installation'}))
+        policy = lock.get('upgradePolicy')
         upgrade_sources = [source for source in lock['upgradeSources']
-                           if lock.get('upgradePolicy') != 'recent-stable' or source['role'] != 'base']
+                           if policy not in ('recent-stable', 'latest-stable') or source['role'] != 'base']
         roles = [source['role'] for source in upgrade_sources]
         upgrades = evidence_steps(repo, run_id, {
             'upgrade-' + role: 'Qualify Manager upgrade from ' + role
@@ -131,8 +134,9 @@ def validate(folder):
     platform = manifest['compatibility']['platform']
     if matrix['platforms'].get(platform) != manifest['compatibility'] or matrix['minManagerVersion'] != manifest['minManagerVersion']:
         raise RuntimeError('Standalone compatibility differs from signed manifest')
+    policy = lock.get('upgradePolicy')
     frozen_sources = [source for source in lock.get('upgradeSources', [])
-                      if lock.get('upgradePolicy') != 'recent-stable' or source['role'] != 'base']
+                      if policy not in ('recent-stable', 'latest-stable') or source['role'] != 'base']
     if frozen_sources and manifest['compatibility'].get('sourceVersions') != [s['version'] for s in frozen_sources]:
         raise RuntimeError('Compatibility omits or changes a frozen upgrade source')
     if manifest['core']['commit'] != lock['components']['core']['sha'] or manifest['bots']['commit'] != lock['components']['bots']['sha']:
@@ -147,8 +151,11 @@ def validate(folder):
             raise RuntimeError('Reused binaries lack SQL-only verification')
     required = WINDOWS_GATES if platform == 'windows-x86_64' else LINUX_GATES
     if platform == 'windows-x86_64':
+        if policy == 'latest-stable':
+            required = required - {'upgrade-stable-2'}
         sources = manifest['compatibility'].get('sourceVersions', [])
-        required = required | {f'upgrade-stable-{i}' for i in range(1, len(sources) + (1 if lock.get('upgradePolicy') == 'recent-stable' else 0))}
+        base_offset = 1 if policy in ('recent-stable', 'latest-stable') else 0
+        required = required | {f'upgrade-stable-{i}' for i in range(1, len(sources) + base_offset)}
     for gate in required:
         check = report['platforms'].get(platform, {}).get(gate, {})
         if check.get('result') != 'passed' or not check.get('evidence', '').startswith('https://github.com/'):

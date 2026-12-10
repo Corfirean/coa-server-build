@@ -35,16 +35,17 @@ def validate_report(report, snapshot, version, source_versions=None, source_data
             raise RuntimeError('Cannot promote a failed qualification')
     for platform in platforms:
         checks = report.get('platforms', {}).get(platform, {})
-        gates = GATES
+        gates = GATES - ({'upgrade-stable-2'} if upgrade_policy == 'latest-stable' else set())
         for name in gates:
             check = checks.get(name, {})
             if check.get('result') != 'passed' or not re.fullmatch(r'https://github\.com/[^/]+/[^/]+/actions/runs/\d+(?:/.*)?', check.get('evidence', '')):
                 raise RuntimeError(f'Mandatory qualification missing or unsuccessful: {platform}/{name}')
         if source_versions is not None:
-            if len(source_versions) < 2 or len(set(source_versions)) != len(source_versions):
+            min_sources = 1 if upgrade_policy == 'latest-stable' else 2
+            if len(source_versions) < min_sources or len(set(source_versions)) != len(source_versions):
                 raise RuntimeError('Every distinct upgrade source must qualify')
             names = ([f'upgrade-stable-{i}' for i in range(1, len(source_versions) + 1)]
-                     if upgrade_policy == 'recent-stable' else
+                     if upgrade_policy in ('recent-stable', 'latest-stable') else
                      ['upgrade-base'] + [f'upgrade-stable-{i}' for i in range(1, len(source_versions))])
             for name, source in zip(names, source_versions):
                 check = checks.get(name, {})

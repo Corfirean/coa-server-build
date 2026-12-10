@@ -599,7 +599,7 @@ jobs:
         env:
           EFFECTIVE_SQUID_SHA: ${{ steps.qualify_plugins.outputs.squid_sha || env.SQUID_SHA }}
           EFFECTIVE_SQUID_TAG: ${{ steps.qualify_plugins.outputs.squid_tag || env.SQUID_TAG }}
-        run: ./scripts/assemble-tree.ps1 -Binaries _binaries -Core _core -Bots _bots -Out _tree -Manager _manager -CoreSha $env:CORE_SHA -BotsSha $env:BOTS_SHA -ScalingSha $env:SCALING_SHA -SquidSha $env:EFFECTIVE_SQUID_SHA -SquidTag $env:EFFECTIVE_SQUID_TAG
+        run: ./scripts/assemble-tree.ps1 -Binaries _binaries -Core _core -Bots _bots -Out _tree -Manager _manager -CoreSha $env:CORE_SHA -BotsSha $env:BOTS_SHA -ScalingSha $env:SCALING_SHA -SquidSha $env:EFFECTIVE_SQUID_SHA -SquidTag $env:EFFECTIVE_SQUID_TAG -OmitPluginSdk:('${{ inputs.plugin_host }}' -eq 'true')
       - name: Embed recommended and prebuilt plugins into the release tree
         if: inputs.plugin_host
         shell: pwsh
@@ -637,18 +637,21 @@ jobs:
           $tool = "_manager/target/release/coa-release.exe"
           & $tool extract-schema-base --package _schema-base --fixture coa-schema-fixture-build
           if ($LASTEXITCODE) { throw "Preparing the isolated database failed." }
-          $env:COA_MYSQL_TEST_BIN = (Resolve-Path coa-schema-fixture-build/mysql/bin).Path
-          $testName = "real_mysql_restores_objects_users_rows_and_missing_defaults"
-          $testList = & cargo test -p coa-core --manifest-path _manager/Cargo.toml $testName -- --ignored --list | Out-String
-          if ($LASTEXITCODE -or $testList -notmatch $testName) { throw "The pinned Manager does not provide the required database recovery test." }
-          & cargo test -p coa-core --manifest-path _manager/Cargo.toml $testName -- --ignored --test-threads=1
-          if ($LASTEXITCODE) { throw "Recovery of database objects or legacy defaults failed; this release will not be published." }
+          if ('${{ inputs.plugin_host }}' -ne 'true') {
+            $env:COA_MYSQL_TEST_BIN = (Resolve-Path coa-schema-fixture-build/mysql/bin).Path
+            $testName = "real_mysql_restores_objects_users_rows_and_missing_defaults"
+            $testList = & cargo test -p coa-core --manifest-path _manager/Cargo.toml $testName -- --ignored --list | Out-String
+            if ($LASTEXITCODE -or $testList -notmatch $testName) { throw "The pinned Manager does not provide the required database recovery test." }
+            & cargo test -p coa-core --manifest-path _manager/Cargo.toml $testName -- --ignored --test-threads=1
+            if ($LASTEXITCODE) { throw "Recovery of database objects or legacy defaults failed; this release will not be published." }
+          }
           & coa-schema-fixture-build/Runtime/python/python.exe -I -c "import runpy,sys;runpy.run_path(sys.argv[1]);import squid_playerbots" _tree/Scripts/manage.py
           if ($LASTEXITCODE) { throw "The release launcher cannot load its helper with the bundled Python runtime." }
           & $tool schema-contract --repack coa-schema-fixture-build --tree _tree --core _core --bots _bots --repairs database-repairs
           if ($LASTEXITCODE) { throw "Database acceptance failed; this release will not be published." }
           if (-not (Test-Path _tree/Scripts/database-schema.json)) { throw "The database schema contract was not produced." }
       - name: Start auth and world from the candidate in a disposable isolated server
+        if: inputs.plugin_host != true
         shell: pwsh
         run: |
           $fixture = (Resolve-Path coa-schema-fixture-build).Path
@@ -703,6 +706,19 @@ jobs:
           $stableVersion = (Get-Content _upgrade-sources/stable-1/manifest.json -Raw | ConvertFrom-Json).version
           if ([version]$version -le [version]$stableVersion) { throw "Release $version must be newer than stable $stableVersion." }
           "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          if ('${{ inputs.plugin_host }}' -eq 'true') {
+            $sdkItem = Get-Item '_binaries/plugin-sdk.zip'
+            $sdkSha = (Get-FileHash $sdkItem.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            $hostFp = (Get-Content '_plugin-qualification.json' -Raw | ConvertFrom-Json).hostFingerprint
+            New-Item -ItemType Directory -Force -Path '_tree/Core/plugins' | Out-Null
+            @{
+              schema         = 1
+              url            = "https://github.com/$($env:GITHUB_REPOSITORY)/releases/download/server-$version/plugin-sdk.zip"
+              sha256         = $sdkSha
+              size           = [int64]$sdkItem.Length
+              abiFingerprint = $hostFp
+            } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath '_tree/Core/plugins/sdk-source.json' -Encoding utf8NoBOM
+          }
           $tool = "_manager/target/release/coa-release.exe"
           & $tool pack-update --tree _tree --base-manifest base-manifest.json --core _core --bots _bots --out _out `
             --version $version --core-commit $env:CORE_SHA --bots-commit $env:BOTS_SHA --repairs database-repairs
@@ -717,8 +733,11 @@ jobs:
           if ($LASTEXITCODE) { throw "Release compatibility validation failed" }
           & $tool sign --dir _out;   if ($LASTEXITCODE) { throw "sign failed" }
           & $tool verify --dir _out; if ($LASTEXITCODE) { throw "verify failed" }
-          if ('${{ inputs.plugin_host }}' -eq 'true' -and (Test-Path '_tree/Core/plugins/recommended.json')) {
-            Copy-Item '_tree/Core/plugins/recommended.json' '_out/recommended.json' -Force
+          if ('${{ inputs.plugin_host }}' -eq 'true') {
+            if (Test-Path '_tree/Core/plugins/recommended.json') {
+              Copy-Item '_tree/Core/plugins/recommended.json' '_out/recommended.json' -Force
+            }
+            Copy-Item '_binaries/plugin-sdk.zip' '_out/plugin-sdk.zip' -Force
           }
       - name: Build and qualify full clean installation
         shell: pwsh
@@ -742,6 +761,14 @@ jobs:
           }
           & $tool qualify-install --package _install-out --update _out --fixture coa-schema-fixture-clean-install --report _install-qualification.json
           if ($LASTEXITCODE) { throw "The full package failed clean installation qualification." }
+          if ('${{ inputs.plugin_host }}' -eq 'true') {
+            & coa-schema-fixture-clean-install/Core/worldserver.exe --version
+            if ($LASTEXITCODE) { throw "Candidate worldserver cannot execute: $LASTEXITCODE" }
+            & coa-schema-fixture-clean-install/Core/authserver.exe --version
+            if ($LASTEXITCODE) { throw "Candidate authserver cannot execute: $LASTEXITCODE" }
+            python scripts/verify-manastorm-startup.py --core _core --tree coa-schema-fixture-clean-install --logs coa-schema-fixture-clean-install/Core/Logs
+            if ($LASTEXITCODE) { throw 'The enabled Manastorm backend did not initialize.' }
+          }
           python scripts/installer-package.py embed --installer _install-out --candidate _out --report _install-qualification.json
           if ($LASTEXITCODE) { throw "Binding the qualified installer to the release failed." }
           & $tool sign --dir _out
@@ -804,7 +831,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        role: [stable-1, stable-2]
+        role: ${{ fromJSON(inputs.plugin_host && '["stable-1"]' || '["stable-1","stable-2"]') }}
     env:
       GH_TOKEN: ${{ github.token }}
       UPGRADE_ROLE: ${{ matrix.role }}

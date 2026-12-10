@@ -8,7 +8,8 @@ param(
     [string] $BotsSha = "unknown",
     [string] $ScalingSha = "unknown",
     [string] $SquidSha = "unknown",
-    [string] $SquidTag = ""
+    [string] $SquidTag = "",
+    [switch] $OmitPluginSdk
 )
 # Lays out the files of a release the way they sit in a server folder. Only shipped files: no configs the
 # server owner edits (those are merged by the Manager), no databases.
@@ -17,7 +18,7 @@ New-Item -ItemType Directory -Force -Path "$Out/Core/configs/modules", "$Out/Cor
 
 Copy-Item "$Binaries/worldserver.exe", "$Binaries/authserver.exe" "$Out/Core/" -Force
 Get-ChildItem "$Binaries/*.dll" | Copy-Item -Destination "$Out/Core/" -Force
-if (Test-Path "$Binaries/plugin-sdk.zip") {
+if (-not $OmitPluginSdk -and (Test-Path "$Binaries/plugin-sdk.zip")) {
     Copy-Item "$Binaries/plugin-sdk.zip" "$Out/Core/" -Force
 }
 

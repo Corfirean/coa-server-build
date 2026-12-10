@@ -45,10 +45,13 @@ def freeze(path):
         daily.freeze_external(expected_components)
     if expected_components != lock['components']:
         raise RuntimeError('Shared snapshot differs from the pinned external modules and patches')
-    if len(lock['upgradeSources']) > 3:
+    if plugin_host:
+        lock['pluginHost'] = True
+    max_sources = 2 if plugin_host else 3
+    if len(lock['upgradeSources']) > max_sources:
         lock.setdefault('historicalUpgradeSources', lock['upgradeSources'])
-        lock['upgradeSources'] = lock['upgradeSources'][:3]
-    lock['upgradePolicy'] = 'recent-stable'
+        lock['upgradeSources'] = lock['upgradeSources'][:max_sources]
+    lock['upgradePolicy'] = 'latest-stable' if plugin_host else 'recent-stable'
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(lock, indent=2) + '\n', encoding='utf-8')
     with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:

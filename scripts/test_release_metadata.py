@@ -26,9 +26,16 @@ class MetadataTests(unittest.TestCase):
             {'role': role, 'version': '0.261010.' + str(index), 'manifestSha256': role + '-manifest'}
             for index, role in enumerate(('base', 'stable-1', 'stable-2'))]
         self.manifest['compatibility']['sourceDatabases'] = {
-            source['version']: {'schemaSha256': source['role'] + '-schema'}
+            source['version']: {'manifestSha256': source['manifestSha256'], 'schemaSha256': source['role'] + '-schema'}
             for source in self.lock['upgradeSources']}
         (self.folder / 'manifest.json').write_text(json.dumps(self.manifest))
+        with tempfile.TemporaryDirectory() as image_folder:
+            image = Path(image_folder)
+            write_image(image, self.manifest)
+            installer.prepare(image, self.folder)
+            report = image / 'report.json'
+            qualify(image, report)
+            installer.embed(image, self.folder, report)
         for source in self.lock['upgradeSources']:
             report = {'result': 'passed', 'toVersion': self.manifest['version'],
                       'fromVersion': source['version'], 'fromManifestSha256': source['manifestSha256'],
@@ -66,6 +73,59 @@ class MetadataTests(unittest.TestCase):
         self.assertEqual(len(checks['manager-update']['scenarios']), 2)
         self.assertIn('upgrade-stable-1', checks)
         self.assertIn('upgrade-stable-2', checks)
+
+    def test_latest_stable_plugin_host_omits_stable2_and_binds_install_startup(self):
+        self.lock['upgradePolicy'] = 'latest-stable'
+        self.lock['pluginHost'] = True
+        self.lock['upgradeSources'] = [
+            {'role': role, 'version': '0.261010.' + str(index), 'manifestSha256': role + '-manifest'}
+            for index, role in enumerate(('base', 'stable-1'))]
+        self.manifest['compatibility']['sourceDatabases'] = {
+            source['version']: {'manifestSha256': source['manifestSha256'], 'schemaSha256': source['role'] + '-schema'}
+            for source in self.lock['upgradeSources']}
+        self.manifest['compatibility']['sourceVersions'] = ['0.261010.1']
+        (self.folder / 'manifest.json').write_text(json.dumps(self.manifest))
+        with tempfile.TemporaryDirectory() as image_folder:
+            image = Path(image_folder)
+            write_image(image, self.manifest)
+            installer.prepare(image, self.folder)
+            report = image / 'report.json'
+            qualify(image, report)
+            installer.embed(image, self.folder, report)
+        for source in self.lock['upgradeSources']:
+            report = {'result': 'passed', 'toVersion': self.manifest['version'],
+                      'fromVersion': source['version'], 'fromManifestSha256': source['manifestSha256'],
+                      'fromSchemaSha256': source['role'] + '-schema',
+                      'checks': ['migration-ledger', 'legacy-race-start-data'], 'migrationInventorySha256': inventory_digest(self.manifest),
+                      'migrations': {'CoA': {'total': 0, 'applied': 0, 'checksumVerified': 0, 'legacyUnknown': 0}},
+                      'candidateManifestSha256': metadata.digest(self.folder / 'manifest.json')}
+            (self.folder / (source['role'] + '.json')).write_text(json.dumps(report))
+        lock_path = self.folder / 'input-lock.json'
+        lock_path.write_text(json.dumps(self.lock))
+        def steps(repo, run, names):
+            if 'auth-startup' in names:
+                assert names['auth-startup'] == 'Build and qualify full clean installation'
+                assert names['world-startup'] == 'Build and qualify full clean installation'
+            jobs = [{'html_url': 'https://github.com/owner/repo/actions/runs/1/job/' + gate,
+                     'steps': [{'name': name, 'number': 1, 'conclusion': 'success'}]}
+                    for name, gate in {name: gate for gate, name in names.items()}.items()]
+            with patch.object(metadata, 'api', return_value={'jobs': jobs}):
+                return original_steps(repo, run, names)
+        original_steps = metadata.evidence_steps
+        with patch.dict('os.environ', {'GITHUB_REPOSITORY': 'owner/repo', 'GITHUB_RUN_ID': '1'}), \
+                patch.object(metadata, 'evidence_steps', side_effect=steps):
+            metadata.collect(self.folder, lock_path, 'windows-x86_64', self.folder, '')
+        checks = metadata.read(self.folder / 'qualification.json')['platforms']['windows-x86_64']
+        self.assertIn('upgrade-stable-1', checks)
+        self.assertEqual(checks['upgrade-stable-2']['result'], 'not-run')
+        promote.validate_report(
+            metadata.read(self.folder / 'qualification.json'),
+            self.lock['snapshot'],
+            self.manifest['version'],
+            ['0.261010.1'],
+            self.manifest['compatibility']['sourceDatabases'],
+            upgrade_policy='latest-stable',
+        )
 
     def test_same_version_report_from_other_candidate_is_rejected(self):
         with self.assertRaisesRegex(RuntimeError, 'different candidate: stable-1'):
