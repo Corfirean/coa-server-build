@@ -1,5 +1,36 @@
 name: promote
 on:
+  workflow_call:
+    inputs:
+      version:
+        description: Immutable server version to promote
+        required: true
+        type: string
+      expected_channels_sha:
+        description: Previous channels branch commit (compare-and-swap)
+        required: true
+        type: string
+      runner:
+        description: Run verification on the persistent PC, or use hosted Windows if it is offline
+        type: string
+        default: local
+      check_only:
+        description: Verify the exact candidate without changing stable or the release
+        type: boolean
+        default: false
+      owner_approved_snapshot:
+        description: Exact snapshot approved by the owner despite unrun acceptance tests (optional)
+        required: false
+        type: string
+        default: ''
+      approval_reason:
+        description: Owner decision and acknowledged missing test coverage (required with snapshot)
+        required: false
+        type: string
+        default: ''
+    secrets:
+      COA_SIGNING_KEY:
+        required: false
   workflow_dispatch:
     inputs:
       version:

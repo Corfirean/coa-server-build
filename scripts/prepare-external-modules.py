@@ -35,10 +35,18 @@ def identity():
     return hashlib.sha256(json.dumps(definition(), sort_keys=True).encode()).hexdigest()
 
 
-def prepare(core):
+def prepare(core, only=None):
     value = definition()
+    selected = set(MODULE_FOLDERS.keys())
+    if only is not None:
+        selected = set(only)
+        unknown = selected - MODULE_FOLDERS.keys()
+        if unknown:
+            raise RuntimeError("Unknown external module(s): " + ", ".join(sorted(unknown)))
     modules = core.resolve() / "modules"
     for name, module in value["modules"].items():
+        if name not in selected:
+            continue
         path = modules / MODULE_FOLDERS[name]
         if not path.exists():
             if name == "squid":
@@ -66,4 +74,7 @@ def prepare(core):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--core", type=Path, required=True)
-    prepare(parser.parse_args().core)
+    parser.add_argument("--only", default="", help="Comma-separated module names from external-modules.json")
+    args = parser.parse_args()
+    only = {item.strip() for item in args.only.split(",") if item.strip()} or None
+    prepare(args.core, only=only)

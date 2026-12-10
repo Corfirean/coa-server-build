@@ -119,6 +119,13 @@ class ExternalLockTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'compatibility review'):
             daily.freeze_external({'squid': {'sha': 'a' * 40}})
 
+    def test_plugin_host_accepts_new_squid_revision_without_static_patch(self):
+        components = {'squid': {'sha': 'a' * 40, 'patch': 'old', 'patchSha256': '0' * 64}}
+        daily.freeze_external(components, plugin_host=True)
+        self.assertEqual(components['squid'], {'sha': 'a' * 40})
+        self.assertIn('dungeon-clear', components)
+        self.assertIn('mod-pbc', components)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -130,6 +130,7 @@ jobs:
       MANAGER_REF: ${{ inputs.manager_ref || 'master' }}
       RACES_REF: ${{ inputs.races_ref || 'latest-release' }}
       EXPERIMENTAL_PORTABLE: ${{ inputs.experimental_portable }}
+      PLUGIN_HOST: ${{ inputs.plugin_host || false }}
     outputs:
       core: ${{ steps.lock.outputs.core }}
       bots: ${{ steps.lock.outputs.bots }}
@@ -324,6 +325,37 @@ jobs:
       - name: Assemble the release tree
         shell: pwsh
         run: ./scripts/assemble-tree.ps1 -Binaries _binaries -Core _core -Bots _bots -Out _tree -Manager _manager -CoreSha $env:CORE_SHA -BotsSha $env:BOTS_SHA -ScalingSha $env:SCALING_SHA -SquidSha $env:SQUID_SHA -SquidTag $env:SQUID_TAG
+      - name: Embed recommended plugins and qualify official plugin SDK builds
+        if: inputs.plugin_host
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path '_tree/Core/plugins' | Out-Null
+          python -I scripts/preview-recommended.py _release-lock/release-lock.json _tree/Core/plugins/recommended.json
+          if ($LASTEXITCODE) { throw 'preview-recommended.py failed' }
+          $lock = Get-Content _release-lock/release-lock.json -Raw | ConvertFrom-Json
+          $dcRepo = $lock.components.'dungeon-clear'.repository
+          $dcSha = $lock.components.'dungeon-clear'.sha
+          if (-not $dcRepo -or -not $dcSha) { throw 'dungeon-clear revision is missing from release-lock.json' }
+          foreach ($pair in @(@('_plugin_src/squid', "https://github.com/Zyth45/mod-playerbots.git", $env:SQUID_SHA), @('_plugin_src/dungeon-clear', "https://github.com/$dcRepo.git", $dcSha))) {
+            $dst = $pair[0]; $url = $pair[1]; $sha = $pair[2]
+            if (Test-Path $dst) { Remove-Item -Recurse -Force $dst }
+            New-Item -ItemType Directory -Force -Path $dst | Out-Null
+            git -C $dst init -q
+            git -C $dst remote add origin $url
+            git -C $dst fetch -q --depth=1 origin $sha
+            git -C $dst checkout -q --detach FETCH_HEAD
+            if ($LASTEXITCODE) { throw "Failed to fetch $url at $sha" }
+          }
+          & _manager/target/release/coa-release.exe qualify-plugins --tree _tree --bots _bots --scaling _scaling --squid _plugin_src/squid --dungeon-clear _plugin_src/dungeon-clear --report _plugin-qualification.json
+          if ($LASTEXITCODE) { throw 'Official plugins failed to compile against the exported SDK.' }
+      - name: Preserve plugin SDK qualification report
+        if: always() && inputs.plugin_host
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-plugin-qualification
+          path: _plugin-qualification.json
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Restore frozen navigation data
         shell: pwsh
         run: python scripts/restore-navigation.py --lock _release-lock/release-lock.json --tree _tree --download _navigation-download
@@ -425,13 +457,14 @@ jobs:
           $manifest = Get-Content $manifestPath -Raw | ConvertFrom-Json
           $manifest.minManagerVersion = '0.9.5'
           $manifest | ConvertTo-Json -Depth 100 | Set-Content $manifestPath -Encoding utf8NoBOM
-          python scripts/release-compatibility.py --dir _out --lock _release-lock/release-lock.json --sources _upgrade-sources --schema-base _schema-base --platform windows-x86_64 --tool $tool
+          $compatArgs = @('--dir', '_out', '--lock', '_release-lock/release-lock.json', '--sources', '_upgrade-sources', '--schema-base', '_schema-base', '--platform', 'windows-x86_64', '--tool', $tool)
+          if ('${{ inputs.plugin_host }}' -eq 'true') { $compatArgs += '--plugin-host' }
+          python scripts/release-compatibility.py @compatArgs
           if ($LASTEXITCODE) { throw "Release compatibility validation failed" }
           & $tool sign --dir _out;   if ($LASTEXITCODE) { throw "sign failed" }
           & $tool verify --dir _out; if ($LASTEXITCODE) { throw "verify failed" }
-          if ('${{ inputs.plugin_host }}' -eq 'true') {
-            python -I scripts/preview-recommended.py _release-lock/release-lock.json _out/recommended.json
-            if ($LASTEXITCODE) { throw "preview-recommended.py failed" }
+          if ('${{ inputs.plugin_host }}' -eq 'true' -and (Test-Path '_tree/Core/plugins/recommended.json')) {
+            Copy-Item '_tree/Core/plugins/recommended.json' '_out/recommended.json' -Force
           }
       - name: Build and qualify full clean installation
         shell: pwsh

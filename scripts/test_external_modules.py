@@ -91,3 +91,45 @@ class ExternalModuleTests(unittest.TestCase):
                     external.definition()
             finally:
                 external.PIPELINE = previous
+
+    def test_only_prepares_selected_modules_without_requiring_squid_checkout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            pipeline = root / "pipeline"
+            (pipeline / "patches").mkdir(parents=True)
+            modules = {}
+            for name, folder in external.MODULE_FOLDERS.items():
+                target = root / "src" / folder
+                target.mkdir(parents=True)
+                external.git(target, "init")
+                external.git(target, "config", "core.autocrlf", "false")
+                (target / "source.txt").write_bytes(b"original\n")
+                external.git(target, "add", "source.txt")
+                external.git(target, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                             "commit", "-m", "Fixture")
+                sha = external.git(target, "rev-parse", "HEAD").decode().strip()
+                (target / "source.txt").write_bytes(b"patched\n")
+                patch = external.git(target, "diff", "--binary", "--full-index", "HEAD", "--")
+                (target / "source.txt").write_bytes(b"original\n")
+                filename = "patches/" + name + ".patch"
+                (pipeline / filename).write_bytes(patch)
+                modules[name] = dict(repository="test/fixture", sha=sha, patch=filename,
+                                     patchSha256=hashlib.sha256(patch).hexdigest())
+            pbc_target = root / "core/modules/mod-pbc"
+            pbc_target.mkdir(parents=True)
+            external.git(pbc_target, "init")
+            external.git(pbc_target, "config", "core.autocrlf", "false")
+            external.git(pbc_target, "remote", "add", "origin", "file://" + (root / "src/mod-pbc").as_posix())
+            external.git(pbc_target, "fetch", "--depth=1", "origin", modules["mod-pbc"]["sha"])
+            external.git(pbc_target, "checkout", "--detach", "FETCH_HEAD")
+            (pipeline / "external-modules.json").write_text(json.dumps(dict(schema=1, modules=modules)))
+            previous = external.PIPELINE
+            external.PIPELINE = pipeline
+            try:
+                external.prepare(root / "core", only={"mod-pbc"})
+                self.assertEqual((pbc_target / "source.txt").read_bytes(), b"patched\n")
+                self.assertFalse((root / "core/modules/mod-playerbots").exists())
+                with self.assertRaisesRegex(RuntimeError, "Unknown external module"):
+                    external.prepare(root / "core", only={"does-not-exist"})
+            finally:
+                external.PIPELINE = previous

@@ -15,10 +15,15 @@ def revision(repo, ref):
     return gh(f"repos/{repo}/commits/{ref}")["sha"]
 
 
-def freeze_external(components):
+def freeze_external(components, plugin_host=False):
     external = json.loads((Path(__file__).resolve().parents[1] / 'external-modules.json').read_text(encoding='utf-8'))
     for name, module in external['modules'].items():
         if name == 'squid':
+            if plugin_host:
+                # Modular plugin-host builds compile unpatched SQUID as a dynamic plugin against the SDK.
+                components[name].pop('patch', None)
+                components[name].pop('patchSha256', None)
+                continue
             if components[name]['sha'] != module['sha']:
                 raise RuntimeError('The selected SQUID revision needs validation patch compatibility review')
             components[name]['patch'] = module['patch']
@@ -27,7 +32,7 @@ def freeze_external(components):
             components[name] = dict(module, ref=module['sha'])
 
 
-def resolve(core_ref="coa-bots", manager_ref="master", bots_ref="master", scaling_ref="main", squid_ref="latest-release", upstream_ref="main", races_ref="latest-release", experimental_portable=False):
+def resolve(core_ref="coa-bots", manager_ref="master", bots_ref="master", scaling_ref="main", squid_ref="latest-release", upstream_ref="main", races_ref="latest-release", experimental_portable=False, plugin_host=False):
     pinned = races_source()
     if pinned and races_ref in ("latest-release", pinned["tag"]):
         races_repository, races_path = pinned["repository"], "tags/" + pinned["tag"]
@@ -55,7 +60,7 @@ def resolve(core_ref="coa-bots", manager_ref="master", bots_ref="master", scalin
     for name, component in components.items():
         ref = "refs/tags/" + component["ref"] if name == "races" else component["ref"]
         component["sha"] = revision(component["repository"], ref)
-    freeze_external(components)
+    freeze_external(components, plugin_host=plugin_host)
     components['squid']['ref'] = next((t['name'] for t in stable
                                      if t['commit']['sha'] == components['squid']['sha']), components['squid']['ref'])
     components["races"]["assets"] = [
@@ -114,8 +119,9 @@ def main():
     parser.add_argument("--scaling-ref", default="main")
     parser.add_argument("--squid-ref", default="latest-release")
     parser.add_argument("--upstream-ref", default="main")
+    parser.add_argument("--plugin-host", action="store_true")
     args = parser.parse_args()
-    lock = resolve(args.core_ref, args.manager_ref, args.bots_ref, args.scaling_ref, args.squid_ref, args.upstream_ref)
+    lock = resolve(args.core_ref, args.manager_ref, args.bots_ref, args.scaling_ref, args.squid_ref, args.upstream_ref, plugin_host=args.plugin_host)
     Path(args.out).write_text(json.dumps(lock, indent=2) + "\n", encoding="utf-8")
     if args.check_integration:
         check_integration(lock)

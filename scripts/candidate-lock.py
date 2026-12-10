@@ -15,6 +15,7 @@ def load(name):
 def freeze(path):
     refs = {name: os.environ[name.upper() + '_REF'] for name in ('core', 'bots', 'scaling', 'squid', 'manager')}
     daily = load('daily-release')
+    plugin_host = os.environ.get('PLUGIN_HOST') == 'true'
     if path.exists():
         lock = json.loads(path.read_text(encoding='utf-8-sig'))
         if lock.get('schema') != 1 or lock.get('snapshot') != daily.snapshot(lock['components']):
@@ -25,10 +26,12 @@ def freeze(path):
         if not lock.get('upgradeSources'):
             raise RuntimeError('Shared snapshot has no frozen upgrade sources')
     else:
+        kwargs = {'plugin_host': True} if plugin_host else {}
         lock = daily.resolve(refs['core'], refs['manager'], refs['bots'], refs['scaling'], refs['squid'],
                              upstream_ref=os.environ.get('UPSTREAM_REF') or 'main',
                              races_ref=os.environ.get('RACES_REF') or 'latest-release',
-                             experimental_portable=os.environ.get('EXPERIMENTAL_PORTABLE') == 'true')
+                             experimental_portable=os.environ.get('EXPERIMENTAL_PORTABLE') == 'true',
+                             **kwargs)
         daily.check_integration(lock)
         # Coverage is not an updater allowlist. Keep full history for independent
         # parallel acceptance, with two recent stable upgrades in packaging.
@@ -36,7 +39,10 @@ def freeze(path):
         lock['historicalUpgradeSources'] = sources
         lock['upgradeSources'] = sources[:3]
     expected_components = copy.deepcopy(lock['components'])
-    daily.freeze_external(expected_components)
+    if plugin_host:
+        daily.freeze_external(expected_components, plugin_host=True)
+    else:
+        daily.freeze_external(expected_components)
     if expected_components != lock['components']:
         raise RuntimeError('Shared snapshot differs from the pinned external modules and patches')
     if len(lock['upgradeSources']) > 3:

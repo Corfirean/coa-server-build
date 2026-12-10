@@ -40,7 +40,7 @@ def matrix(manifest, lock, sources, platform):
             'clientPatchVersion': version, 'sourceVersions': versions, 'sourceDatabases': databases}
 
 
-def apply(folder, lock_path, sources_folder, platform, tool, schema_base=None):
+def apply(folder, lock_path, sources_folder, platform, tool, schema_base=None, plugin_host=False):
     lock = json.loads(lock_path.read_text(encoding='utf-8-sig'))
     roles = [s['role'] for s in lock['upgradeSources']]
     if len(roles) < 2 or roles != ['base'] + [f'stable-{i}' for i in range(1, len(roles))]:
@@ -69,12 +69,16 @@ def apply(folder, lock_path, sources_folder, platform, tool, schema_base=None):
     compatibility = matrix(manifest, lock, sources, platform)
     manifest['compatibility'] = compatibility
     manifest['minManagerVersion'] = minimum_manager(manifest.get('minManagerVersion', '0.0.0'), compatibility['clientPatchVersion'],
-                                                   isolated_validation='dungeon-clear' in lock['components'])
+                                                   isolated_validation='dungeon-clear' in lock['components'],
+                                                   plugin_host=plugin_host)
     path.write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
 
 
-def minimum_manager(requested, client_patch_version, isolated_validation=False):
+def minimum_manager(requested, client_patch_version, isolated_validation=False, plugin_host=False):
     newest = lambda *versions: max(versions, key=lambda version: tuple(int(part) for part in version.split('.')))
+    if plugin_host:
+        # Modular plugin-host packages require a Manager that unpacks the SDK and builds official plugins.
+        requested = newest(requested, '0.9.21')
     # Custom Races 2.0.2 adds the retail body cache, the subclass client patches and the newer subclass addon; only
     # Manager 0.9.15 installs that client, earlier Managers would leave 2.0 beside a 2.0.2 server.
     if tuple(int(part) for part in client_patch_version.split('.')) >= (2, 0, 2):
@@ -108,5 +112,6 @@ if __name__ == '__main__':
     parser.add_argument('--platform', required=True)
     parser.add_argument('--tool', required=True, type=executable_path)
     parser.add_argument('--schema-base', required=True, type=Path)
+    parser.add_argument('--plugin-host', action='store_true')
     args = parser.parse_args()
-    apply(args.dir, args.lock, args.sources, args.platform, args.tool, args.schema_base)
+    apply(args.dir, args.lock, args.sources, args.platform, args.tool, args.schema_base, plugin_host=args.plugin_host)

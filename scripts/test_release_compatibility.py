@@ -19,6 +19,11 @@ class CompatibilityTests(unittest.TestCase):
         self.assertEqual(compatibility.minimum_manager('0.9.13', '2.0.2'), '0.9.15')
         self.assertEqual(compatibility.minimum_manager('0.10.0', '2.0.2'), '0.10.0')
 
+    def test_plugin_host_requires_modular_manager_without_lowering_newer_floor(self):
+        self.assertEqual(compatibility.minimum_manager('0.9.15', '2.0.2', isolated_validation=True, plugin_host=True), '0.9.21')
+        self.assertEqual(compatibility.minimum_manager('0.10.0', '2.0.2', isolated_validation=True, plugin_host=True), '0.10.0')
+        self.assertEqual(compatibility.minimum_manager('0.9.13', '2.0.2', isolated_validation=True, plugin_host=False), '0.9.15')
+
     def test_population_safe_validation_requires_the_new_manager_without_lowering_a_newer_floor(self):
         self.assertEqual(compatibility.minimum_manager('0.9.7', '1.9.2', isolated_validation=True), '0.9.8')
         self.assertEqual(compatibility.minimum_manager('0.10.0', '1.9.2', isolated_validation=True), '0.10.0')
