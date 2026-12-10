@@ -310,19 +310,23 @@ jobs:
           if (Test-Path '_prebuilt') { Remove-Item -Recurse -Force '_prebuilt' }
           New-Item -ItemType Directory -Force -Path '_prebuilt' | Out-Null
 
-          $tool = '_tools/coa-release.exe'
+          $tool = (Resolve-Path '_tools/coa-release.exe').Path
+          $sdkTreeAbs = (Resolve-Path '_sdk_tree').Path
+          $prebuiltAbs = (Resolve-Path '_prebuilt').Path
           $pluginId = $env:PLUGIN_ID
-          $reportPath = "_prebuilt/qualification-$pluginId.json"
+          $reportPath = Join-Path $prebuiltAbs "qualification-$pluginId.json"
 
           if ($pluginId -eq 'companions') {
             $botsDir = "_plugin_src/mod-coa-playerbots/$($env:BOTS_SHA)"
             Fetch-PluginRepo $botsDir 'https://github.com/Corfirean/mod-coa-playerbots.git' $env:BOTS_SHA
-            & $tool qualify-plugins --tree _sdk_tree --only companions --bots $botsDir --out-dir _prebuilt --report $reportPath
+            $botsDirAbs = (Resolve-Path $botsDir).Path
+            & $tool qualify-plugins --tree $sdkTreeAbs --only companions --bots $botsDirAbs --out-dir $prebuiltAbs --report $reportPath
             if ($LASTEXITCODE -ne 0) { throw "Official plugin 'companions' failed SDK qualification." }
           } elseif ($pluginId -eq 'content-scaling') {
             $scalingDir = "_plugin_src/mod-coa-content-scaling/$($env:SCALING_SHA)"
             Fetch-PluginRepo $scalingDir 'https://github.com/Corfirean/mod-coa-content-scaling.git' $env:SCALING_SHA
-            & $tool qualify-plugins --tree _sdk_tree --only content-scaling --scaling $scalingDir --out-dir _prebuilt --report $reportPath
+            $scalingDirAbs = (Resolve-Path $scalingDir).Path
+            & $tool qualify-plugins --tree $sdkTreeAbs --only content-scaling --scaling $scalingDirAbs --out-dir $prebuiltAbs --report $reportPath
             if ($LASTEXITCODE -ne 0) { throw "Official plugin 'content-scaling' failed SDK qualification." }
           } elseif ($pluginId -eq 'playerbots') {
             $lock = Get-Content _release-lock/release-lock.json -Raw | ConvertFrom-Json
@@ -331,10 +335,12 @@ jobs:
             if (-not $dcRepo -or -not $dcSha) { throw 'dungeon-clear revision is missing from release-lock.json' }
             $dcDir = "_plugin_src/mod-dungeon-clear/$dcSha"
             Fetch-PluginRepo $dcDir "https://github.com/$dcRepo.git" $dcSha
+            $dcDirAbs = (Resolve-Path $dcDir).Path
 
             $squidDir = "_plugin_src/mod-playerbots/$($env:SQUID_SHA)"
             Fetch-PluginRepo $squidDir 'https://github.com/Zyth45/mod-playerbots.git' $env:SQUID_SHA
-            & $tool qualify-plugins --tree _sdk_tree --only playerbots --squid $squidDir --dungeon-clear $dcDir --out-dir _prebuilt --report $reportPath
+            $squidDirAbs = (Resolve-Path $squidDir).Path
+            & $tool qualify-plugins --tree $sdkTreeAbs --only playerbots --squid $squidDirAbs --dungeon-clear $dcDirAbs --out-dir $prebuiltAbs --report $reportPath
             if ($LASTEXITCODE -ne 0) {
               Write-Warning "SQUID $($env:SQUID_TAG) ($($env:SQUID_SHA)) failed plugin qualification; checking last stable SQUID fallback."
               $fallback = python -I scripts/squid-fallback.py resolve --lock _release-lock/release-lock.json | ConvertFrom-Json
@@ -343,7 +349,8 @@ jobs:
               }
               $squidDirFallback = "_plugin_src/mod-playerbots/$($fallback.fallbackSha)"
               Fetch-PluginRepo $squidDirFallback 'https://github.com/Zyth45/mod-playerbots.git' $fallback.fallbackSha
-              & $tool qualify-plugins --tree _sdk_tree --only playerbots --squid $squidDirFallback --dungeon-clear $dcDir --out-dir _prebuilt --report $reportPath
+              $squidDirFallbackAbs = (Resolve-Path $squidDirFallback).Path
+              & $tool qualify-plugins --tree $sdkTreeAbs --only playerbots --squid $squidDirFallbackAbs --dungeon-clear $dcDirAbs --out-dir $prebuiltAbs --report $reportPath
               if ($LASTEXITCODE -ne 0) {
                 throw "SQUID fallback $($fallback.fallbackRef) ($($fallback.fallbackSha)) also failed plugin SDK qualification."
               }
