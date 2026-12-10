@@ -17,6 +17,9 @@ New-Item -ItemType Directory -Force -Path "$Out/Core/configs/modules", "$Out/Cor
 
 Copy-Item "$Binaries/worldserver.exe", "$Binaries/authserver.exe" "$Out/Core/" -Force
 Get-ChildItem "$Binaries/*.dll" | Copy-Item -Destination "$Out/Core/" -Force
+if (Test-Path "$Binaries/plugin-sdk.zip") {
+    Copy-Item "$Binaries/plugin-sdk.zip" "$Out/Core/" -Force
+}
 
 Copy-Item "$Core/src/server/apps/worldserver/worldserver.conf.dist" "$Out/Core/configs/" -Force
 Copy-Item "$Core/src/server/apps/authserver/authserver.conf.dist" "$Out/Core/configs/" -Force

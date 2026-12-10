@@ -19,6 +19,9 @@ on:
       squid_ref:
         type: string
         default: latest-release
+      plugin_host:
+        type: boolean
+        default: false
     outputs:
       squid_tag:
         value: ${{ jobs.build.outputs.squid_tag }}
@@ -30,6 +33,10 @@ on:
         value: ${{ jobs.build.outputs.bots_sha }}
       scaling_sha:
         value: ${{ jobs.build.outputs.scaling_sha }}
+      abi_fingerprint:
+        value: ${{ jobs.build.outputs.abi_fingerprint }}
+      plugin_compiler:
+        value: ${{ jobs.build.outputs.plugin_compiler }}
 
 jobs:
   source:
@@ -67,6 +74,8 @@ jobs:
       core_sha: ${{ steps.shas.outputs.core_sha }}
       bots_sha: ${{ steps.shas.outputs.bots_sha }}
       scaling_sha: ${{ steps.shas.outputs.scaling_sha }}
+      abi_fingerprint: ${{ steps.plugin_sdk.outputs.abi_fingerprint }}
+      plugin_compiler: ${{ steps.plugin_sdk.outputs.compiler }}
     env:
       VSLANG: 1033
       BOOST_ROOT: C:\local\boost_1_87_0
@@ -106,6 +115,21 @@ jobs:
           repository: Corfirean/azerothcore-wotlk-coa
           ref: ${{ inputs.core_ref || 'coa-bots' }}
           fetch-depth: 1
+      - name: Toolchain pin (plugin host)
+        id: pin
+        if: inputs.plugin_host == true
+        shell: pwsh
+        run: |
+          $pinPath = 'tools/plugin-sdk/toolchain.json'
+          if (-not (Test-Path -LiteralPath $pinPath)) {
+            throw "Plugin host build requested, but $pinPath is missing."
+          }
+          $pin = Get-Content -LiteralPath $pinPath -Raw | ConvertFrom-Json
+          if (-not $pin.msvcToolset -or -not $pin.clVersion) {
+            throw "$pinPath must specify both msvcToolset and clVersion."
+          }
+          "toolset=$($pin.msvcToolset)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "cl=$($pin.clVersion)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
       - name: Locate PowerShell 7 on the dedicated runner
         if: runner.environment == 'self-hosted'
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File {0}
@@ -244,47 +268,95 @@ jobs:
           SQUID_REF: ${{ inputs.squid_ref || 'latest-release' }}
         run: ./_pipeline/scripts/resolve-squid.ps1 -Ref $env:SQUID_REF
       - name: Fetch unchanged SQUID Playerbots
+        if: inputs.plugin_host != true
         uses: actions/checkout@v7
         with:
           repository: Zyth45/mod-playerbots
           ref: ${{ steps.squid.outputs.squid_sha }}
           path: modules/mod-playerbots
+      - name: Fetch unchanged SQUID Playerbots (revision pin only for plugin host)
+        if: inputs.plugin_host == true
+        uses: actions/checkout@v7
+        with:
+          repository: Zyth45/mod-playerbots
+          ref: ${{ steps.squid.outputs.squid_sha }}
+          path: _squid
       - name: Prepare pinned Dungeon Clear and reviewed validation patches
+        if: inputs.plugin_host != true
         shell: pwsh
         run: python -B _pipeline/scripts/prepare-external-modules.py --core .
       - name: Place the modules where the core expects them
         id: shas
         shell: pwsh
+        env:
+          PLUGIN_HOST: ${{ inputs.plugin_host }}
         run: |
-          "squid_sha=$(git -C modules/mod-playerbots rev-parse HEAD)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          $squidDir = if ($env:PLUGIN_HOST -eq 'true') { '_squid' } else { 'modules/mod-playerbots' }
+          "squid_sha=$(git -C $squidDir rev-parse HEAD)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "core_sha=$(git rev-parse HEAD)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "bots_sha=$(git -C _bots rev-parse HEAD)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "scaling_sha=$(git -C _scaling rev-parse HEAD)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          $dst = 'modules/mod-coa-playerbots'
-          New-Item -ItemType Directory -Force -Path $dst | Out-Null
-          Copy-Item -Recurse -Force '_bots/module/src' "$dst/src"
-          New-Item -ItemType Directory -Force -Path "$dst/conf" | Out-Null
-          Copy-Item -Force '_bots/module/conf/*' "$dst/conf/"
-          # Content Scaling is a module repository of its own; its TBC and WotLK content packs are modules of their own too
-          # (they sit in content-packs/ and must stand next to it in modules/).
-          robocopy '_scaling' 'modules\mod-coa-content-scaling' /E /XD .git artifacts tools /NFL /NDL /NJH /NJS /NP | Out-Null
-          if ($LASTEXITCODE -ge 8) { throw "copying mod-coa-content-scaling failed ($LASTEXITCODE)" }
-          foreach ($pack in 'mod-coa-tbc-content', 'mod-coa-wotlk-content') {
-            robocopy "_scaling\content-packs\$pack" "modules\$pack" /E /NFL /NDL /NJH /NJS /NP | Out-Null
-            if ($LASTEXITCODE -ge 8) { throw "copying $pack failed ($LASTEXITCODE)" }
+          if ($env:PLUGIN_HOST -ne 'true') {
+            $dst = 'modules/mod-coa-playerbots'
+            New-Item -ItemType Directory -Force -Path $dst | Out-Null
+            Copy-Item -Recurse -Force '_bots/module/src' "$dst/src"
+            New-Item -ItemType Directory -Force -Path "$dst/conf" | Out-Null
+            Copy-Item -Force '_bots/module/conf/*' "$dst/conf/"
+            # Content Scaling is a module repository of its own; its TBC and WotLK content packs are modules of their own too
+            # (they sit in content-packs/ and must stand next to it in modules/).
+            robocopy '_scaling' 'modules\mod-coa-content-scaling' /E /XD .git artifacts tools /NFL /NDL /NJH /NJS /NP | Out-Null
+            if ($LASTEXITCODE -ge 8) { throw "copying mod-coa-content-scaling failed ($LASTEXITCODE)" }
+            foreach ($pack in 'mod-coa-tbc-content', 'mod-coa-wotlk-content') {
+              robocopy "_scaling\content-packs\$pack" "modules\$pack" /E /NFL /NDL /NJH /NJS /NP | Out-Null
+              if ($LASTEXITCODE -ge 8) { throw "copying $pack failed ($LASTEXITCODE)" }
+            }
+            $global:LASTEXITCODE = 0
           }
-          $global:LASTEXITCODE = 0
           "bots commit: $(git -C _bots rev-parse HEAD)"
           "scaling commit: $(git -C _scaling rev-parse HEAD)"
           "core commit: $(git rev-parse HEAD)"
       - name: MSVC environment on hosted runners
-        if: runner.environment != 'self-hosted'
+        if: runner.environment != 'self-hosted' && inputs.plugin_host != true
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
+      - name: MSVC toolset of the Visual Studio 18 stable channel (plugin host on hosted runner)
+        if: runner.environment != 'self-hosted' && inputs.plugin_host == true
+        shell: pwsh
+        env:
+          TOOLSET: ${{ steps.pin.outputs.toolset }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bt = Join-Path $env:RUNNER_TEMP 'vs_buildtools.exe'
+          Invoke-WebRequest -UseBasicParsing -Uri 'https://aka.ms/vs/18/stable/vs_buildtools.exe' -OutFile $bt
+          $sig = Get-AuthenticodeSignature -FilePath $bt
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
+            throw "vs_buildtools.exe is not signed by Microsoft ($($sig.Status))"
+          }
+          $path = 'C:\BuildTools\18-ci'
+          $a = @('--installPath', ('"' + $path + '"'), '--quiet', '--wait', '--norestart', '--nocache')
+          foreach ($c in 'Microsoft.VisualStudio.Component.VC.14.44.17.14.x86.x64', 'Microsoft.VisualStudio.Component.VC.CoreBuildTools', 'Microsoft.VisualStudio.Component.Windows11SDK.26100', 'Microsoft.VisualStudio.Component.VC.CMake.Project') { $a += @('--add', $c) }
+          $p = Start-Process -FilePath $bt -ArgumentList $a -Wait -PassThru
+          Write-Host "vs_buildtools.exe exit code $($p.ExitCode)"
+          if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { throw "vs_buildtools.exe exited with $($p.ExitCode)" }
+          $vcvars = Join-Path $path 'VC\Auxiliary\Build\vcvars64.bat'
+          $devcmd = Join-Path $path 'Common7\Tools\VsDevCmd.bat'
+          if (Test-Path $vcvars) { $call = "`"$vcvars`" -vcvars_ver=$env:TOOLSET" }
+          elseif (Test-Path $devcmd) { $call = "`"$devcmd`" -arch=x64 -host_arch=x64 -vcvars_ver=$env:TOOLSET -no_logo" }
+          else { throw "Build Tools were not installed: neither $vcvars nor $devcmd exists" }
+          $lines = cmd /c "$call >nul && set"
+          if ($LASTEXITCODE) { throw "the developer environment script failed with exit code $LASTEXITCODE" }
+          foreach ($l in $lines) {
+            if ($l -match '^([A-Za-z_][A-Za-z0-9_()]*)=(.*)$') {
+              "$($Matches[1])=$($Matches[2])" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            }
+          }
       - name: Select an installed local C++ toolchain
         if: runner.environment == 'self-hosted'
         shell: pwsh
+        env:
+          PLUGIN_HOST: ${{ inputs.plugin_host }}
+          TOOLSET: ${{ steps.pin.outputs.toolset }}
         run: |
           $ErrorActionPreference = 'Stop'
           $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
@@ -293,7 +365,8 @@ jobs:
           $vcvars = Join-Path $installation 'VC/Auxiliary/Build/vcvarsall.bat'
           if (-not (Test-Path -LiteralPath $vcvars)) { throw 'The selected C++ toolchain has no vcvarsall.bat.' }
           $bootstrap = Join-Path $env:RUNNER_TEMP 'coa-msvc-environment.cmd'
-          @("@call `"$vcvars`" x64 >nul", '@if errorlevel 1 exit /b 1', '@set') | Set-Content -LiteralPath $bootstrap -Encoding ascii
+          $toolsetArg = if ($env:PLUGIN_HOST -eq 'true' -and $env:TOOLSET) { " -vcvars_ver=$($env:TOOLSET)" } else { '' }
+          @("@call `"$vcvars`" x64$toolsetArg >nul", '@if errorlevel 1 exit /b 1', '@set') | Set-Content -LiteralPath $bootstrap -Encoding ascii
           $variables = & $env:ComSpec /d /c $bootstrap
           if ($LASTEXITCODE) { throw 'Initializing the installed C++ toolchain failed.' }
           $names = 'PATH', 'INCLUDE', 'LIB', 'LIBPATH', 'VCToolsInstallDir', 'VCToolsVersion', 'VSINSTALLDIR', 'WindowsSdkDir', 'WindowsSDKVersion', 'UniversalCRTSdkDir', 'UCRTVersion', 'VSCMD_ARG_TGT_ARCH', 'VSCMD_ARG_HOST_ARCH', 'VSCMD_VER', 'VCToolsRedistDir', 'DevEnvDir', 'Platform'
@@ -318,12 +391,15 @@ jobs:
       - name: Select persistent build directory and restore unchanged input timestamps
         if: runner.environment == 'self-hosted'
         shell: pwsh
+        env:
+          PLUGIN_HOST: ${{ inputs.plugin_host }}
         run: |
           $compiler = (Get-Command cl.exe).Source
           $binaries = 'cl.exe', 'c1xx.dll', 'c2.dll', 'link.exe'
           $hashes = $binaries | ForEach-Object { (Get-FileHash (Join-Path (Split-Path $compiler) $_) -Algorithm SHA256).Hash }
           $identity = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes(($hashes -join '-')))).Substring(0, 16).ToLowerInvariant()
-          $state = Join-Path $env:RUNNER_WORKSPACE "_coa-build-state/$identity-noPCH-Z7-deps-v3"
+          $suffix = if ($env:PLUGIN_HOST -eq 'true') { '-plugin-host' } else { '' }
+          $state = Join-Path $env:RUNNER_WORKSPACE "_coa-build-state/$identity-noPCH-Z7-deps-v3$suffix"
           New-Item -ItemType Directory -Force -Path $state | Out-Null
           "COA_BUILD_DIRECTORY=$state/build" >> $env:GITHUB_ENV
           $mode = if (Test-Path (Join-Path $state 'verified.json')) { 'incremental' } else { 'cold' }
@@ -362,6 +438,7 @@ jobs:
       - name: Configure
         env:
           SCCACHE_IGNORE_SERVER_IO_ERROR: '1'
+          PLUGIN_HOST: ${{ inputs.plugin_host }}
         shell: pwsh
         run: |
           "SCCACHE_DIR=$env:RUNNER_TEMP/sccache" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
@@ -373,10 +450,19 @@ jobs:
           if ($env:RUNNER_ENVIRONMENT -eq 'self-hosted' -and $env:OPENSSL_ROOT_DIR -like '*vcpkg*') {
             $opensslArgs += '-DOPENSSL_USE_STATIC_LIBS=OFF', '-ULIB_EAY*', '-USSL_EAY*', "-DOPENSSL_INCLUDE_DIR=$env:OPENSSL_ROOT_DIR/include", "-DOPENSSL_CRYPTO_LIBRARY=$env:OPENSSL_ROOT_DIR/lib/libcrypto.lib", "-DOPENSSL_SSL_LIBRARY=$env:OPENSSL_ROOT_DIR/lib/libssl.lib"
           }
-          cmake -S . -B "$build" -G Ninja @opensslArgs `
+          $pluginHostArgs = @()
+          $buildTesting = 'ON'
+          if ($env:PLUGIN_HOST -eq 'true') {
+            if (-not (Test-Path -LiteralPath 'src/server/apps/worldserver/Plugins/coa_plugin_exports.def')) {
+              throw 'Plugin host build requested, but coa_plugin_exports.def is missing from core checkout.'
+            }
+            $pluginHostArgs += '-DCOA_PLUGIN_HOST=ON', '-DCMAKE_EXE_LINKER_FLAGS=/FORCE:MULTIPLE'
+            $buildTesting = 'OFF'
+          }
+          cmake -S . -B "$build" -G Ninja @opensslArgs @pluginHostArgs `
             -DCMAKE_BUILD_TYPE=RelWithDebInfo `
             -DCMAKE_NINJA_FORCE_RESPONSE_FILE=ON `
-            -DBUILD_TESTING=ON `
+            -DBUILD_TESTING=$buildTesting `
             -DCMAKE_JOB_POOLS=link_pool=1 `
             -DCMAKE_JOB_POOL_LINK=link_pool `
             -DCMAKE_POLICY_DEFAULT_CMP0141=NEW `
@@ -411,6 +497,7 @@ jobs:
         timeout-minutes: 280
         env:
           SCCACHE_IGNORE_SERVER_IO_ERROR: '1'
+          PLUGIN_HOST: ${{ inputs.plugin_host }}
         shell: pwsh
         run: |
           $memoryGB = (Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB
@@ -422,11 +509,17 @@ jobs:
           $budget = if ($env:COA_BUILD_MODE -eq 'incremental') { 3600 } else { 16200 }
           $watch = [Diagnostics.Stopwatch]::StartNew()
           try {
-            & ./_pipeline/scripts/run-core-verification.ps1 -CoreRoot . -BaseRef origin/coa-bots -Jobs $jobs -MaximumSeconds $budget -BuildDirectory $env:COA_BUILD_DIRECTORY -Stages 'build,unit'
-            if ($LASTEXITCODE) {
-              $report = Get-ChildItem .cache/verify-all -Recurse -Filter build.log | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-              if ($report) { Get-Content $report.FullName -Tail 100 }
-              throw 'Source, build or unit verification failed. See windows-verification-diagnostics for the complete logs.'
+            if ($env:PLUGIN_HOST -eq 'true') {
+              $build = if ($env:COA_BUILD_DIRECTORY) { $env:COA_BUILD_DIRECTORY } else { 'build' }
+              cmake --build "$build" --target worldserver authserver -j $effectiveJobs
+              if ($LASTEXITCODE) { throw "Plugin host build failed with exit code $LASTEXITCODE" }
+            } else {
+              & ./_pipeline/scripts/run-core-verification.ps1 -CoreRoot . -BaseRef origin/coa-bots -Jobs $jobs -MaximumSeconds $budget -BuildDirectory $env:COA_BUILD_DIRECTORY -Stages 'build,unit'
+              if ($LASTEXITCODE) {
+                $report = Get-ChildItem .cache/verify-all -Recurse -Filter build.log | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+                if ($report) { Get-Content $report.FullName -Tail 100 }
+                throw 'Source, build or unit verification failed. See windows-verification-diagnostics for the complete logs.'
+              }
             }
             if ($env:COA_BUILD_DIRECTORY) {
               @{ core = (git rev-parse HEAD); verifiedAt = [DateTime]::UtcNow.ToString('o') } | ConvertTo-Json |
@@ -489,6 +582,32 @@ jobs:
           & "$bin\worldserver.exe" --version
           if ($LASTEXITCODE -ne 0) { throw "worldserver --version exited with $LASTEXITCODE" }
           "BIN_DIR=$bin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Export and verify plugin SDK
+        id: plugin_sdk
+        if: success() && inputs.plugin_host == true
+        shell: pwsh
+        env:
+          EXPECT_CL: ${{ steps.pin.outputs.cl }}
+        run: |
+          $build = if ($env:COA_BUILD_DIRECTORY) { $env:COA_BUILD_DIRECTORY } else { 'build' }
+          $bin = $env:BIN_DIR
+          foreach ($dll in 'libssl-3-x64.dll', 'libcrypto-3-x64.dll') {
+            if (-not (Test-Path (Join-Path $bin $dll))) {
+              $src = Get-ChildItem -Path $env:OPENSSL_ROOT_DIR -Recurse -Filter $dll -ErrorAction SilentlyContinue | Select-Object -First 1
+              if (-not $src) { throw "$dll not found under $env:OPENSSL_ROOT_DIR" }
+              Copy-Item $src.FullName $bin -Force
+            }
+          }
+          $sdkOut = Join-Path $env:RUNNER_TEMP 'plugin-sdk'
+          python -I tools/plugin-sdk/export_sdk.py . "$build" "$sdkOut"
+          if ($LASTEXITCODE -ne 0) { throw "export_sdk.py failed with exit code $LASTEXITCODE" }
+          $coreSha = (git rev-parse HEAD).Trim()
+          python -I tools/plugin-sdk/verify_pair.py "$bin/worldserver.exe" "$sdkOut" "$bin/pair.json" --core-sha $coreSha --expect-cl $env:EXPECT_CL
+          if ($LASTEXITCODE -ne 0) { throw "verify_pair.py failed with exit code $LASTEXITCODE" }
+          $pair = Get-Content "$bin/pair.json" -Raw | ConvertFrom-Json
+          "abi_fingerprint=$($pair.abiFingerprint)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "compiler=$($pair.compiler)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Compress-Archive -Path "$sdkOut/*" -DestinationPath "$bin/plugin-sdk.zip" -Force
       - name: Upload binaries
         uses: actions/upload-artifact@v4
         with:
@@ -498,6 +617,16 @@ jobs:
             ${{ env.BIN_DIR }}/authserver.exe
             ${{ env.BIN_DIR }}/*.dll
           retention-days: 14
+      - name: Upload plugin SDK and host pair
+        if: success() && inputs.plugin_host == true
+        uses: actions/upload-artifact@v4
+        with:
+          name: coa-plugin-sdk
+          path: |
+            ${{ env.BIN_DIR }}/plugin-sdk.zip
+            ${{ env.BIN_DIR }}/pair.json
+          retention-days: 14
+          if-no-files-found: error
       - name: Preserve matching native symbols for startup and shutdown diagnostics
         uses: actions/upload-artifact@v4
         with:

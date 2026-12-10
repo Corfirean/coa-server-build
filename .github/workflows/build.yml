@@ -52,6 +52,10 @@ on:
         type: string
         description: Manager release-tool ref (must support release schema validation)
         default: master
+      plugin_host:
+        type: boolean
+        description: Build modular plugin host core and export CoA Plugin SDK (opt-in)
+        default: false
     secrets:
       COA_SIGNING_KEY:
         required: false
@@ -100,6 +104,10 @@ on:
       manager_ref:
         description: Manager release-tool ref (must support release schema validation)
         default: master
+      plugin_host:
+        type: boolean
+        description: Build modular plugin host core and export CoA Plugin SDK (opt-in)
+        default: false
 
 concurrency:
   group: build
@@ -154,6 +162,7 @@ jobs:
       bots_ref: ${{ needs.resolve.outputs.bots }}
       scaling_ref: ${{ needs.resolve.outputs.scaling }}
       squid_ref: ${{ needs.resolve.outputs.squid }}
+      plugin_host: ${{ inputs.plugin_host || false }}
 
   reuse:
     needs: resolve
@@ -299,6 +308,14 @@ jobs:
           path: _binaries
           run-id: ${{ inputs.binaries_run_id || github.run_id }}
           github-token: ${{ github.token }}
+      - name: Download the plugin SDK and host pair
+        if: inputs.plugin_host
+        uses: actions/download-artifact@v4
+        with:
+          name: coa-plugin-sdk
+          path: _binaries
+          run-id: ${{ inputs.binaries_run_id || github.run_id }}
+          github-token: ${{ github.token }}
       - name: Restore SQUID release identity from the source lock
         shell: pwsh
         run: |
@@ -412,6 +429,10 @@ jobs:
           if ($LASTEXITCODE) { throw "Release compatibility validation failed" }
           & $tool sign --dir _out;   if ($LASTEXITCODE) { throw "sign failed" }
           & $tool verify --dir _out; if ($LASTEXITCODE) { throw "verify failed" }
+          if ('${{ inputs.plugin_host }}' -eq 'true') {
+            python -I scripts/preview-recommended.py _release-lock/release-lock.json _out/recommended.json
+            if ($LASTEXITCODE) { throw "preview-recommended.py failed" }
+          }
       - name: Build and qualify full clean installation
         shell: pwsh
         env:
