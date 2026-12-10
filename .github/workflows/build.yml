@@ -244,7 +244,7 @@ jobs:
     needs: [resolve, binaries, reuse, release-tool]
     if: ${{ !cancelled() && inputs.plugin_host && needs.release-tool.result == 'success' && (needs.binaries.result == 'success' || needs.reuse.result == 'success') }}
     runs-on: windows-2025
-    timeout-minutes: 60
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
@@ -285,10 +285,37 @@ jobs:
       - name: Install pinned MSVC toolset for plugin build
         shell: pwsh
         run: ./scripts/install-pinned-msvc.ps1 -Toolset '14.44'
+      - name: Configure plugin compiler cache environment
+        shell: pwsh
+        run: |
+          "SCCACHE_DIR=$env:RUNNER_TEMP/sccache" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          "SCCACHE_CACHE_SIZE=4G" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          "SCCACHE_IGNORE_SERVER_IO_ERROR=1" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Install pinned sccache for plugin builds
+        id: sccache
+        continue-on-error: true
+        uses: mozilla-actions/sccache-action@d651010b8da762cde178750d8eda7b5febfe147a # v0.0.9
+        with:
+          version: v0.10.0
+      - name: Restore plugin compiler cache
+        id: plugin-cache
+        uses: actions/cache/restore@v6
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/sccache
+          key: trusted-plugin-sccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.plugin }}-${{ hashFiles('_binaries/pair.json') }}-${{ github.run_id }}
+          restore-keys: |
+            trusted-plugin-sccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.plugin }}-${{ hashFiles('_binaries/pair.json') }}-
+            trusted-plugin-sccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.plugin }}-
       - name: Build and qualify official plugin (${{ matrix.plugin }})
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          $sccacheExe = Get-Command sccache.exe -ErrorAction SilentlyContinue
+          if ($sccacheExe) {
+            sccache --zero-stats | Out-Null
+            $env:COA_COMPILER_LAUNCHER = $sccacheExe.Source
+          }
           $sdkCore = '_sdk_tree/Core'
           if (Test-Path '_sdk_tree') { Remove-Item -Recurse -Force '_sdk_tree' }
           New-Item -ItemType Directory -Force -Path $sdkCore | Out-Null
@@ -363,6 +390,20 @@ jobs:
           if (-not (Test-Path "_prebuilt/$pluginId/$pluginId.dll") -or -not (Test-Path "_prebuilt/$pluginId/plugin.json")) {
             throw "Prebuilt output missing for plugin '$pluginId'."
           }
+      - name: Flush plugin compiler cache
+        if: always() && steps.sccache.outcome == 'success'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          sccache --show-stats
+          sccache --stop-server
+      - name: Save plugin compiler cache
+        if: always() && steps.sccache.outcome == 'success'
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/sccache
+          key: ${{ steps.plugin-cache.outputs.cache-primary-key }}
       - name: Preserve prebuilt plugin package
         uses: actions/upload-artifact@v4
         with:
