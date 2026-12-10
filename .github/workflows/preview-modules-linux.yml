@@ -1,0 +1,169 @@
+name: preview-modules-linux
+# Catalogue gate for the Linux Modules Preview: the Manager's own build code (coa-core build_engine, Docker clang
+# backend) compiles Companions, Content Scaling with its packs and SQUID with Dungeon Clear against a Linux core +
+# SDK pair from preview-build-linux, at the commits of a stable release lock; then that worldserver loads them with
+# --plugins-check. Companions and SQUID never run together, so they are checked in two sets.
+#
+# Until the builder image is on GHCR the image is rebuilt here from the gha layer cache and served from a
+# registry on localhost, and the SDK copy under test is pointed at it (the ABI fingerprint is unchanged).
+
+on:
+  push:
+    branches: ['feat/linux-preview-**']
+    paths: ['.github/workflows/preview-modules-linux.yml']
+  workflow_dispatch:
+    inputs:
+      host_run_id:
+        description: preview-build-linux run whose preview-core-linux artifact is tested (empty = latest good one)
+        default: ''
+        type: string
+      stable_version:
+        description: Stable release whose lock pins the module commits (empty = latest)
+        default: ''
+        type: string
+      manager_ref:
+        description: Manager branch or commit that builds the modules
+        default: feat/linux-preview-manager
+        type: string
+
+jobs:
+  modules:
+    name: Build the preview modules on Linux and load them
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    permissions:
+      contents: read
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    services:
+      registry:
+        image: registry:2
+        ports: ['5000:5000']
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: builder
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Host run
+        id: host
+        env:
+          RUN: ${{ inputs.host_run_id }}
+        run: |
+          [ -n "$RUN" ] || RUN=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow preview-build-linux.yml --status success \
+            --limit 1 --json databaseId --jq '.[0].databaseId')
+          echo "core + SDK from run $RUN"
+          echo "run=$RUN" >> "$GITHUB_OUTPUT"
+      - name: Core + SDK pair
+        uses: actions/download-artifact@v4
+        with:
+          name: preview-core-linux
+          run-id: ${{ steps.host.outputs.run }}
+          github-token: ${{ github.token }}
+          path: pair
+      - uses: docker/setup-buildx-action@v3
+        with:
+          driver-opts: network=host
+      - name: Builder image (rebuilt from the cache, pushed to the local registry)
+        uses: docker/build-push-action@v6
+        with:
+          context: builder/docker
+          file: builder/docker/Dockerfile.plugin-builder
+          push: true
+          tags: localhost:5000/coa-plugin-builder:test
+          cache-from: type=gha,scope=coa-plugin-builder
+      - name: Realm with the CI core
+        run: |
+          set -euo pipefail
+          docker pull localhost:5000/coa-plugin-builder:test
+          image=$(docker image inspect --format '{{index .RepoDigests 0}}' localhost:5000/coa-plugin-builder:test)
+          echo "image $image"
+          echo "IMAGE=$image" >> "$GITHUB_ENV"
+          mkdir -p realm sdk
+          unzip -q pair/coa-core-linux-*.zip -d realm
+          unzip -q realm/plugin-sdk.zip -d sdk
+          echo "SDK built in: $(jq -r .builderImage sdk/sdk.json)"
+          jq --arg i "$image" '.builderImage = $i' sdk/sdk.json > sdk/sdk.json.new && mv sdk/sdk.json.new sdk/sdk.json
+          rm realm/plugin-sdk.zip && (cd sdk && zip -qr ../realm/plugin-sdk.zip .)
+          chmod +x realm/worldserver realm/authserver
+          ls -la realm
+      - name: Module sources at the stable release's commits
+        env:
+          STABLE: ${{ inputs.stable_version }}
+        run: |
+          set -euo pipefail
+          tag="server-$STABLE"
+          [ -n "$STABLE" ] || tag=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 50 --json tagName,isPrerelease \
+            --jq '[.[] | select(.isPrerelease | not) | select(.tagName | startswith("server-"))][0].tagName')
+          echo "module commits from $tag"
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" -p release-lock.json -D lock
+          fetch() {
+            repo=$(jq -r ".components[\"$1\"].repository" lock/release-lock.json)
+            sha=$(jq -r ".components[\"$1\"].sha" lock/release-lock.json)
+            [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "no $1 commit in the lock"; exit 1; }
+            git init -q "src/$1" && git -C "src/$1" fetch -q --depth 1 "https://github.com/$repo.git" "$sha"
+            git -C "src/$1" checkout -q FETCH_HEAD
+            echo "$1: $repo@$sha"
+          }
+          for c in bots scaling squid dungeon-clear; do fetch "$c"; done
+      - uses: actions/checkout@v7
+        with:
+          repository: Corfirean/coa-server-manager
+          ref: ${{ inputs.manager_ref || 'feat/linux-preview-manager' }}
+          path: manager
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: manager
+      - name: Manager builds the modules (Docker clang backend)
+        working-directory: manager
+        env:
+          COA_TEST_CI_REALM: ${{ github.workspace }}/realm
+          COA_TEST_SRC_COMPANIONS: ${{ github.workspace }}/src/bots
+          COA_TEST_SRC_SCALING: ${{ github.workspace }}/src/scaling
+          COA_TEST_SRC_SQUID: ${{ github.workspace }}/src/squid
+          COA_TEST_SRC_DC: ${{ github.workspace }}/src/dungeon-clear
+          COA_TEST_OUT: ${{ github.workspace }}/built
+        run: |
+          cargo test -p coa-core --lib build_engine::tests::ci_core_builds_the_preview_modules_with_the_pinned_compiler \
+            -- --exact --nocapture
+          ls -la "$COA_TEST_OUT"
+      - name: worldserver loads them (--plugins-check)
+        run: |
+          set -euo pipefail
+          check() {
+            set_name=$1; shift
+            dir="check-$set_name"; rm -rf "$dir"; mkdir -p "$dir"
+            : > "$dir/plugins.lock"
+            for id in "$@"; do
+              cp "built/$id.so" "$dir/"
+              echo "$id|$id.so|$(sha256sum "$dir/$id.so" | cut -d' ' -f1)|1||" >> "$dir/plugins.lock"
+            done
+            cat "$dir/plugins.lock"
+            set +e
+            docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:$PWD" -w "$PWD" "$IMAGE" \
+              realm/worldserver --plugins-check "$dir" > "$set_name.json"
+            status=$?
+            set -e
+            cat "$set_name.json"
+            [ "$status" -eq 0 ] || { echo "$set_name: --plugins-check exited $status"; exit 1; }
+            for id in "$@"; do
+              jq -e --arg id "$id" '.plugins[] | select(.id == $id) | select(.reason | startswith("loaded (check only)"))' \
+                "$set_name.json" > /dev/null || { echo "$set_name: $id did not load"; exit 1; }
+            done
+          }
+          check companions companions content-scaling
+          check squid playerbots content-scaling
+      - name: Built plugins and load reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: preview-modules-linux
+          path: |
+            built/
+            companions.json
+            squid.json
+          retention-days: 14
