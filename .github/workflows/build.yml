@@ -340,6 +340,7 @@ jobs:
           $tool = (Resolve-Path '_tools/coa-release.exe').Path
           $sdkTreeAbs = (Resolve-Path '_sdk_tree').Path
           $prebuiltAbs = (Resolve-Path '_prebuilt').Path
+          $stagingRootAbs = Join-Path $env:RUNNER_TEMP 'coa-qualify-plugins'
           $pluginId = $env:PLUGIN_ID
           $reportPath = Join-Path $prebuiltAbs "qualification-$pluginId.json"
 
@@ -347,13 +348,13 @@ jobs:
             $botsDir = "_plugin_src/mod-coa-playerbots/$($env:BOTS_SHA)"
             Fetch-PluginRepo $botsDir 'https://github.com/Corfirean/mod-coa-playerbots.git' $env:BOTS_SHA
             $botsDirAbs = (Resolve-Path $botsDir).Path
-            & $tool qualify-plugins --tree $sdkTreeAbs --only companions --bots $botsDirAbs --out-dir $prebuiltAbs --report $reportPath
+            & $tool qualify-plugins --tree $sdkTreeAbs --only companions --bots $botsDirAbs --staging $stagingRootAbs --out-dir $prebuiltAbs --report $reportPath
             if ($LASTEXITCODE -ne 0) { throw "Official plugin 'companions' failed SDK qualification." }
           } elseif ($pluginId -eq 'content-scaling') {
             $scalingDir = "_plugin_src/mod-coa-content-scaling/$($env:SCALING_SHA)"
             Fetch-PluginRepo $scalingDir 'https://github.com/Corfirean/mod-coa-content-scaling.git' $env:SCALING_SHA
             $scalingDirAbs = (Resolve-Path $scalingDir).Path
-            & $tool qualify-plugins --tree $sdkTreeAbs --only content-scaling --scaling $scalingDirAbs --out-dir $prebuiltAbs --report $reportPath
+            & $tool qualify-plugins --tree $sdkTreeAbs --only content-scaling --scaling $scalingDirAbs --staging $stagingRootAbs --out-dir $prebuiltAbs --report $reportPath
             if ($LASTEXITCODE -ne 0) { throw "Official plugin 'content-scaling' failed SDK qualification." }
           } elseif ($pluginId -eq 'playerbots') {
             $lock = Get-Content _release-lock/release-lock.json -Raw | ConvertFrom-Json
@@ -367,7 +368,7 @@ jobs:
             $squidDir = "_plugin_src/mod-playerbots/$($env:SQUID_SHA)"
             Fetch-PluginRepo $squidDir 'https://github.com/Zyth45/mod-playerbots.git' $env:SQUID_SHA
             $squidDirAbs = (Resolve-Path $squidDir).Path
-            & $tool qualify-plugins --tree $sdkTreeAbs --only playerbots --squid $squidDirAbs --dungeon-clear $dcDirAbs --out-dir $prebuiltAbs --report $reportPath
+            & $tool qualify-plugins --tree $sdkTreeAbs --only playerbots --squid $squidDirAbs --dungeon-clear $dcDirAbs --staging $stagingRootAbs --out-dir $prebuiltAbs --report $reportPath
             if ($LASTEXITCODE -ne 0) {
               Write-Warning "SQUID $($env:SQUID_TAG) ($($env:SQUID_SHA)) failed plugin qualification; checking last stable SQUID fallback."
               $fallback = python -I scripts/squid-fallback.py resolve --lock _release-lock/release-lock.json | ConvertFrom-Json
@@ -377,7 +378,7 @@ jobs:
               $squidDirFallback = "_plugin_src/mod-playerbots/$($fallback.fallbackSha)"
               Fetch-PluginRepo $squidDirFallback 'https://github.com/Zyth45/mod-playerbots.git' $fallback.fallbackSha
               $squidDirFallbackAbs = (Resolve-Path $squidDirFallback).Path
-              & $tool qualify-plugins --tree $sdkTreeAbs --only playerbots --squid $squidDirFallbackAbs --dungeon-clear $dcDirAbs --out-dir $prebuiltAbs --report $reportPath
+              & $tool qualify-plugins --tree $sdkTreeAbs --only playerbots --squid $squidDirFallbackAbs --dungeon-clear $dcDirAbs --staging $stagingRootAbs --out-dir $prebuiltAbs --report $reportPath
               if ($LASTEXITCODE -ne 0) {
                 throw "SQUID fallback $($fallback.fallbackRef) ($($fallback.fallbackSha)) also failed plugin SDK qualification."
               }
@@ -390,6 +391,17 @@ jobs:
           if (-not (Test-Path "_prebuilt/$pluginId/$pluginId.dll") -or -not (Test-Path "_prebuilt/$pluginId/plugin.json")) {
             throw "Prebuilt output missing for plugin '$pluginId'."
           }
+      - name: Preserve failed plugin build logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-plugin-build-failure-${{ matrix.plugin }}
+          path: |
+            ${{ runner.temp }}/coa-qualify-plugins/**/build.log
+            ${{ runner.temp }}/coa-qualify-plugins/**/run_build.bat
+            ${{ runner.temp }}/coa-qualify-plugins/**/CMakeLists.txt
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Flush plugin compiler cache
         if: always() && steps.sccache.outcome == 'success'
         continue-on-error: true
