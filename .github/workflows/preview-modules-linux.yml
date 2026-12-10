@@ -21,6 +21,10 @@ on:
         description: Stable release whose lock pins the module commits (empty = latest)
         default: ''
         type: string
+      companions_commit:
+        description: Companions commit instead of the lock's (empty = the fix below until it is in a stable release)
+        default: ''
+        type: string
       manager_ref:
         description: Manager branch or commit that builds the modules
         default: feat/linux-preview-manager
@@ -93,6 +97,9 @@ jobs:
       - name: Module sources at the stable release's commits
         env:
           STABLE: ${{ inputs.stable_version }}
+          # mod-coa-playerbots fix/linux-stray-cr: a lone CR inside a string literal that MSVC ignores and clang
+          # does not. Drop the default once a stable release pins a Companions commit with the fix.
+          COMPANIONS: ${{ inputs.companions_commit || '2d049cb50dd91a345bf4b20a397cdc8ac9a2cb71' }}
         run: |
           set -euo pipefail
           tag="server-$STABLE"
@@ -103,6 +110,7 @@ jobs:
           fetch() {
             repo=$(jq -r ".components[\"$1\"].repository" lock/release-lock.json)
             sha=$(jq -r ".components[\"$1\"].sha" lock/release-lock.json)
+            [ "$1" = bots ] && [ -n "$COMPANIONS" ] && sha="$COMPANIONS"
             [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "no $1 commit in the lock"; exit 1; }
             git init -q "src/$1" && git -C "src/$1" fetch -q --depth 1 "https://github.com/$repo.git" "$sha"
             git -C "src/$1" checkout -q FETCH_HEAD
