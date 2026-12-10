@@ -286,18 +286,21 @@ jobs:
         shell: pwsh
         run: ./scripts/install-pinned-msvc.ps1 -Toolset '14.44'
       - name: Configure plugin compiler cache environment
+        if: matrix.plugin != 'playerbots'
         shell: pwsh
         run: |
           "SCCACHE_DIR=$env:RUNNER_TEMP/sccache" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
           "SCCACHE_CACHE_SIZE=4G" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
           "SCCACHE_IGNORE_SERVER_IO_ERROR=1" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
       - name: Install pinned sccache for plugin builds
+        if: matrix.plugin != 'playerbots'
         id: sccache
         continue-on-error: true
         uses: mozilla-actions/sccache-action@d651010b8da762cde178750d8eda7b5febfe147a # v0.0.9
         with:
           version: v0.10.0
       - name: Restore plugin compiler cache
+        if: matrix.plugin != 'playerbots'
         id: plugin-cache
         uses: actions/cache/restore@v6
         continue-on-error: true
@@ -311,10 +314,12 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $sccacheExe = Get-Command sccache.exe -ErrorAction SilentlyContinue
-          if ($sccacheExe) {
-            sccache --zero-stats | Out-Null
-            $env:COA_COMPILER_LAUNCHER = $sccacheExe.Source
+          if ($env:PLUGIN_ID -ne 'playerbots') {
+            $sccacheExe = Get-Command sccache.exe -ErrorAction SilentlyContinue
+            if ($sccacheExe) {
+              sccache --zero-stats | Out-Null
+              $env:COA_COMPILER_LAUNCHER = $sccacheExe.Source
+            }
           }
           $sdkCore = '_sdk_tree/Core'
           if (Test-Path '_sdk_tree') { Remove-Item -Recurse -Force '_sdk_tree' }
@@ -403,14 +408,14 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - name: Flush plugin compiler cache
-        if: always() && steps.sccache.outcome == 'success'
+        if: always() && matrix.plugin != 'playerbots' && steps.sccache.outcome == 'success'
         continue-on-error: true
         shell: pwsh
         run: |
           sccache --show-stats
           sccache --stop-server
       - name: Save plugin compiler cache
-        if: always() && steps.sccache.outcome == 'success'
+        if: always() && matrix.plugin != 'playerbots' && steps.sccache.outcome == 'success'
         continue-on-error: true
         uses: actions/cache/save@v6
         with:
