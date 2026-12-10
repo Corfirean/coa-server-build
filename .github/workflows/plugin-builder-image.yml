@@ -7,6 +7,14 @@
 # Run it by hand when the Dockerfile changes, never per release: apt moves, so every rebuild is a new toolchain.
 
 on:
+  # Build and self-test (never push) while the Linux preview work lives on a branch: workflow_dispatch only works once
+  # the file is on the default branch.
+  push:
+    branches: ['feat/linux-preview-**']
+    paths:
+      - docker/Dockerfile.plugin-builder
+      - scripts/plugin-builder-selftest.sh
+      - .github/workflows/plugin-builder-image.yml
   workflow_dispatch:
     inputs:
       push:
@@ -54,7 +62,7 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Push
-        if: inputs.push
+        if: github.event_name == 'workflow_dispatch' && inputs.push
         env:
           TAG: ${{ steps.tag.outputs.tag }}
         run: |
