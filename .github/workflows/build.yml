@@ -20,6 +20,9 @@ on:
       binary_core_ref:
         type: string
         default: ""
+      plugins_run_id:
+        type: string
+        default: ""
       release_version:
         type: string
         description: Optional release version (0.yyMMdd.build); must be newer than stable
@@ -78,6 +81,9 @@ on:
         default: ""
       binary_core_ref:
         description: Exact core SHA used to compile those binaries
+        default: ""
+      plugins_run_id:
+        description: Completed run with successful build-plugins artifacts (reuse verified prebuilt plugins)
         default: ""
       release_version:
         description: Optional release version (0.yyMMdd.build); must be newer than stable
@@ -242,7 +248,7 @@ jobs:
 
   build-plugins:
     needs: [resolve, binaries, reuse, release-tool]
-    if: ${{ !cancelled() && inputs.plugin_host && needs.release-tool.result == 'success' && (needs.binaries.result == 'success' || needs.reuse.result == 'success') }}
+    if: ${{ !cancelled() && inputs.plugin_host && inputs.plugins_run_id == '' && needs.release-tool.result == 'success' && (needs.binaries.result == 'success' || needs.reuse.result == 'success') }}
     runs-on: windows-2025
     timeout-minutes: 180
     strategy:
@@ -430,7 +436,7 @@ jobs:
           retention-days: 14
 
   package:
-    if: ${{ !cancelled() && (needs.binaries.result == 'success' || needs.reuse.result == 'success') && ((inputs.plugin_host && needs.release-tool.result == 'success' && needs.build-plugins.result == 'success') || (!inputs.plugin_host && needs.release-tool.result == 'skipped' && needs.build-plugins.result == 'skipped')) }}
+    if: ${{ !cancelled() && (needs.binaries.result == 'success' || needs.reuse.result == 'success') && ((inputs.plugin_host && needs.release-tool.result == 'success' && (needs.build-plugins.result == 'success' || (inputs.plugins_run_id != '' && needs.build-plugins.result == 'skipped'))) || (!inputs.plugin_host && needs.release-tool.result == 'skipped' && needs.build-plugins.result == 'skipped')) }}
     needs: [resolve, binaries, reuse, release-tool, build-plugins]
     runs-on: ${{ fromJSON(inputs.plugin_host && '["windows-2025"]' || vars.COA_WINDOWS_RUNNER || '["self-hosted","Windows","X64","coa-persistent"]') }}
     timeout-minutes: 210
@@ -490,6 +496,8 @@ jobs:
           pattern: windows-prebuilt-plugin-*
           path: _prebuilt
           merge-multiple: true
+          run-id: ${{ inputs.plugins_run_id || github.run_id }}
+          github-token: ${{ github.token }}
       - name: Build coa-release and the repack launcher
         if: inputs.plugin_host != true
         shell: pwsh
