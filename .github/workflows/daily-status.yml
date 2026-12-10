@@ -180,7 +180,7 @@ jobs:
     with:
       version: ${{ needs.resolve.outputs.version }}
       expected_channels_sha: ${{ needs.channels-head.outputs.sha }}
-      runner: local
+      runner: ${{ needs.resolve.outputs.plugin_host == 'true' && 'hosted' || 'local' }}
   report-failure:
     needs: [resolve, windows, linux, channels-head, promote]
     if: always() && (needs.resolve.result == 'failure' || needs.windows.result == 'failure' || needs.linux.result == 'failure' || needs.channels-head.result == 'failure' || needs.promote.result == 'failure' || needs.windows.result == 'cancelled' || needs.linux.result == 'cancelled' || needs.promote.result == 'cancelled')

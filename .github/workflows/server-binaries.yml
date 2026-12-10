@@ -63,7 +63,7 @@ jobs:
           path: .cache/verify-all/
   build:
     needs: source
-    runs-on: ${{ fromJSON(vars.COA_WINDOWS_RUNNER || '["self-hosted","Windows","X64","coa-persistent"]') }}
+    runs-on: ${{ fromJSON(inputs.plugin_host && '["windows-2025"]' || vars.COA_WINDOWS_RUNNER || '["self-hosted","Windows","X64","coa-persistent"]') }}
     permissions:
       actions: read
       contents: read
@@ -329,32 +329,8 @@ jobs:
         shell: pwsh
         env:
           TOOLSET: ${{ steps.pin.outputs.toolset }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $bt = Join-Path $env:RUNNER_TEMP 'vs_buildtools.exe'
-          Invoke-WebRequest -UseBasicParsing -Uri 'https://aka.ms/vs/18/stable/vs_buildtools.exe' -OutFile $bt
-          $sig = Get-AuthenticodeSignature -FilePath $bt
-          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
-            throw "vs_buildtools.exe is not signed by Microsoft ($($sig.Status))"
-          }
-          $path = 'C:\BuildTools\18-ci'
-          $a = @('--installPath', ('"' + $path + '"'), '--quiet', '--wait', '--norestart', '--nocache')
-          foreach ($c in 'Microsoft.VisualStudio.Component.VC.14.44.17.14.x86.x64', 'Microsoft.VisualStudio.Component.VC.CoreBuildTools', 'Microsoft.VisualStudio.Component.Windows11SDK.26100', 'Microsoft.VisualStudio.Component.VC.CMake.Project') { $a += @('--add', $c) }
-          $p = Start-Process -FilePath $bt -ArgumentList $a -Wait -PassThru
-          Write-Host "vs_buildtools.exe exit code $($p.ExitCode)"
-          if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { throw "vs_buildtools.exe exited with $($p.ExitCode)" }
-          $vcvars = Join-Path $path 'VC\Auxiliary\Build\vcvars64.bat'
-          $devcmd = Join-Path $path 'Common7\Tools\VsDevCmd.bat'
-          if (Test-Path $vcvars) { $call = "`"$vcvars`" -vcvars_ver=$env:TOOLSET" }
-          elseif (Test-Path $devcmd) { $call = "`"$devcmd`" -arch=x64 -host_arch=x64 -vcvars_ver=$env:TOOLSET -no_logo" }
-          else { throw "Build Tools were not installed: neither $vcvars nor $devcmd exists" }
-          $lines = cmd /c "$call >nul && set"
-          if ($LASTEXITCODE) { throw "the developer environment script failed with exit code $LASTEXITCODE" }
-          foreach ($l in $lines) {
-            if ($l -match '^([A-Za-z_][A-Za-z0-9_()]*)=(.*)$') {
-              "$($Matches[1])=$($Matches[2])" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-            }
-          }
+          EXPECT_CL: ${{ steps.pin.outputs.cl }}
+        run: ./_pipeline/scripts/install-pinned-msvc.ps1 -Toolset $env:TOOLSET -ExpectedClVersion $env:EXPECT_CL -LoadEnv
       - name: Select an installed local C++ toolchain
         if: runner.environment == 'self-hosted'
         shell: pwsh
@@ -456,9 +432,12 @@ jobs:
       - name: Identify compiler cache compatibility
         id: toolchain
         shell: pwsh
+        env:
+          PLUGIN_HOST: ${{ inputs.plugin_host }}
         run: |
           $compiler = (Get-Command cl.exe).Source
-          $identity = (Get-Item $compiler).VersionInfo.FileVersion + '-RelWithDebInfo-Z7-noPCH-sccache0100'
+          $suffix = if ($env:PLUGIN_HOST -eq 'true') { '-plugin-host' } else { '' }
+          $identity = (Get-Item $compiler).VersionInfo.FileVersion + '-RelWithDebInfo-Z7-noPCH-sccache0100' + $suffix
           "identity=$identity" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
       - name: Restore compiler cache
         id: compiler-cache
@@ -490,8 +469,10 @@ jobs:
           $pluginHostArgs = @()
           $buildTesting = 'ON'
           if ($env:PLUGIN_HOST -eq 'true') {
-            if (-not (Test-Path -LiteralPath 'src/server/apps/worldserver/Plugins/coa_plugin_exports.def')) {
-              throw 'Plugin host build requested, but coa_plugin_exports.def is missing from core checkout.'
+            $hasPinnedExports = Test-Path -LiteralPath 'src/server/apps/worldserver/Plugins/coa_plugin_exports_pinned.def'
+            $hasLegacyExports = Test-Path -LiteralPath 'src/server/apps/worldserver/Plugins/coa_plugin_exports.def'
+            if (-not $hasPinnedExports -and -not $hasLegacyExports) {
+              throw 'Plugin host build requested, but neither coa_plugin_exports_pinned.def nor coa_plugin_exports.def is in core checkout.'
             }
             $pluginHostArgs += '-DCOA_PLUGIN_HOST=ON', '-DCMAKE_EXE_LINKER_FLAGS=/FORCE:MULTIPLE'
             $buildTesting = 'OFF'

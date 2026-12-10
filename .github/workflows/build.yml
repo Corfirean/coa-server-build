@@ -116,6 +116,7 @@ concurrency:
 permissions:
   actions: read
   contents: write
+  issues: write
 
 jobs:
   resolve:
@@ -191,7 +192,7 @@ jobs:
   package:
     if: ${{ !cancelled() && (needs.binaries.result == 'success' || needs.reuse.result == 'success') }}
     needs: [resolve, binaries, reuse]
-    runs-on: ${{ fromJSON(vars.COA_WINDOWS_RUNNER || '["self-hosted","Windows","X64","coa-persistent"]') }}
+    runs-on: ${{ fromJSON(inputs.plugin_host && '["windows-2025"]' || vars.COA_WINDOWS_RUNNER || '["self-hosted","Windows","X64","coa-persistent"]') }}
     timeout-minutes: 210
     outputs:
       manifest_sha256: ${{ steps.candidate.outputs.manifest_sha256 }}
@@ -256,21 +257,10 @@ jobs:
             ~/.cargo/git
             _manager/target
           key: trusted-release-cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('_manager/Cargo.lock') }}-${{ github.run_id }}
-      - name: Seed exact core history from the verified local object cache
-        id: cached-package-core
-        if: runner.environment == 'self-hosted'
+      - name: Install pinned MSVC toolset for plugin qualification
+        if: inputs.plugin_host && runner.environment != 'self-hosted'
         shell: pwsh
-        env:
-          CORE_OBJECT_CACHE: ${{ vars.COA_CORE_OBJECT_CACHE }}
-        run: python -B scripts/prime_core_cache.py
-      - name: Core sources at the exact commit (full history, SQL order comes from it)
-        if: steps.cached-package-core.outputs.ready != 'true'
-        uses: actions/checkout@v7
-        with:
-          repository: Corfirean/azerothcore-wotlk-coa
-          ref: ${{ env.CORE_SHA }}
-          path: _core
-          fetch-depth: 0
+        run: ./scripts/install-pinned-msvc.ps1 -Toolset '14.44'
       - name: Bots module at the exact commit
         uses: actions/checkout@v7
         with:
@@ -283,25 +273,6 @@ jobs:
           repository: Corfirean/mod-coa-content-scaling
           ref: ${{ env.SCALING_SHA }}
           path: _scaling
-      - name: SQUID Playerbots at the exact unmodified commit
-        uses: actions/checkout@v7
-        with:
-          repository: Zyth45/mod-playerbots
-          ref: ${{ env.SQUID_SHA }}
-          path: _core/modules/mod-playerbots
-      - name: Prepare pinned Dungeon Clear and reviewed validation patches
-        shell: pwsh
-        run: python -B scripts/prepare-external-modules.py --core _core
-      - name: Place Content Scaling and its content packs into the core tree (their SQL and configs ship with the release)
-        shell: pwsh
-        run: |
-          robocopy '_scaling' '_core\modules\mod-coa-content-scaling' /E /XD .git artifacts tools /NFL /NDL /NJH /NJS /NP | Out-Null
-          if ($LASTEXITCODE -ge 8) { throw "copying mod-coa-content-scaling failed ($LASTEXITCODE)" }
-          foreach ($pack in 'mod-coa-tbc-content', 'mod-coa-wotlk-content') {
-            robocopy "_scaling\content-packs\$pack" "_core\modules\$pack" /E /NFL /NDL /NJH /NJS /NP | Out-Null
-            if ($LASTEXITCODE -ge 8) { throw "copying $pack failed ($LASTEXITCODE)" }
-          }
-          $global:LASTEXITCODE = 0
       - name: Download the compiled binaries
         uses: actions/download-artifact@v4
         with:
@@ -322,22 +293,30 @@ jobs:
         run: |
           $lock = Get-Content _release-lock/release-lock.json -Raw | ConvertFrom-Json
           "SQUID_TAG=$($lock.components.squid.ref)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-      - name: Assemble the release tree
-        shell: pwsh
-        run: ./scripts/assemble-tree.ps1 -Binaries _binaries -Core _core -Bots _bots -Out _tree -Manager _manager -CoreSha $env:CORE_SHA -BotsSha $env:BOTS_SHA -ScalingSha $env:SCALING_SHA -SquidSha $env:SQUID_SHA -SquidTag $env:SQUID_TAG
-      - name: Embed recommended plugins and qualify official plugin SDK builds
+      - name: Qualify official plugin SDK builds with SQUID fallback
+        id: qualify_plugins
         if: inputs.plugin_host
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path '_tree/Core/plugins' | Out-Null
-          python -I scripts/preview-recommended.py _release-lock/release-lock.json _tree/Core/plugins/recommended.json
-          if ($LASTEXITCODE) { throw 'preview-recommended.py failed' }
+          $ErrorActionPreference = 'Stop'
+          $sdkCore = '_sdk_tree/Core'
+          if (Test-Path '_sdk_tree') { Remove-Item -Recurse -Force '_sdk_tree' }
+          New-Item -ItemType Directory -Force -Path $sdkCore | Out-Null
+          Copy-Item '_binaries/worldserver.exe' $sdkCore -Force
+          Copy-Item '_binaries/authserver.exe' $sdkCore -Force
+          Copy-Item '_binaries/plugin-sdk.zip' $sdkCore -Force
+          Get-ChildItem '_binaries' -Filter '*.dll' -File | Copy-Item -Destination $sdkCore -Force
+
+          $tool = '_manager/target/release/coa-release.exe'
+          & $tool qualify-plugins --tree _sdk_tree --only companions,content-scaling --bots _bots --scaling _scaling --report _plugin-qual-core.json
+          if ($LASTEXITCODE) { throw 'Core official plugins (companions/content-scaling) failed to compile against the exported SDK.' }
+
           $lock = Get-Content _release-lock/release-lock.json -Raw | ConvertFrom-Json
           $dcRepo = $lock.components.'dungeon-clear'.repository
           $dcSha = $lock.components.'dungeon-clear'.sha
           if (-not $dcRepo -or -not $dcSha) { throw 'dungeon-clear revision is missing from release-lock.json' }
-          foreach ($pair in @(@('_plugin_src/squid', "https://github.com/Zyth45/mod-playerbots.git", $env:SQUID_SHA), @('_plugin_src/dungeon-clear', "https://github.com/$dcRepo.git", $dcSha))) {
-            $dst = $pair[0]; $url = $pair[1]; $sha = $pair[2]
+
+          function Fetch-PluginRepo([string]$dst, [string]$url, [string]$sha) {
             if (Test-Path $dst) { Remove-Item -Recurse -Force $dst }
             New-Item -ItemType Directory -Force -Path $dst | Out-Null
             git -C $dst init -q
@@ -346,8 +325,78 @@ jobs:
             git -C $dst checkout -q --detach FETCH_HEAD
             if ($LASTEXITCODE) { throw "Failed to fetch $url at $sha" }
           }
-          & _manager/target/release/coa-release.exe qualify-plugins --tree _tree --bots _bots --scaling _scaling --squid _plugin_src/squid --dungeon-clear _plugin_src/dungeon-clear --report _plugin-qualification.json
-          if ($LASTEXITCODE) { throw 'Official plugins failed to compile against the exported SDK.' }
+
+          Fetch-PluginRepo '_plugin_src/dungeon-clear' "https://github.com/$dcRepo.git" $dcSha
+          Fetch-PluginRepo '_plugin_src/squid' 'https://github.com/Zyth45/mod-playerbots.git' $env:SQUID_SHA
+
+          $squidShaEffective = $env:SQUID_SHA
+          $squidTagEffective = $env:SQUID_TAG
+          $usedFallback = $false
+          $fallbackInfo = $null
+
+          & $tool qualify-plugins --tree _sdk_tree --only playerbots --squid _plugin_src/squid --dungeon-clear _plugin_src/dungeon-clear --report _plugin-qual-squid.json
+          if ($LASTEXITCODE -ne 0) {
+            Write-Warning "SQUID $($env:SQUID_TAG) ($($env:SQUID_SHA)) failed plugin qualification; checking last stable SQUID fallback."
+            $fallback = python -I scripts/squid-fallback.py resolve --lock _release-lock/release-lock.json | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0 -or -not $fallback.available) {
+              throw "SQUID ($($env:SQUID_TAG)) failed plugin SDK qualification and no distinct stable fallback exists."
+            }
+            Fetch-PluginRepo '_plugin_src/squid' 'https://github.com/Zyth45/mod-playerbots.git' $fallback.fallbackSha
+            & $tool qualify-plugins --tree _sdk_tree --only playerbots --squid _plugin_src/squid --dungeon-clear _plugin_src/dungeon-clear --report _plugin-qual-squid.json
+            if ($LASTEXITCODE -ne 0) {
+              throw "SQUID fallback $($fallback.fallbackRef) ($($fallback.fallbackSha)) also failed plugin SDK qualification."
+            }
+            python -I scripts/squid-fallback.py apply --lock _release-lock/release-lock.json --sha $fallback.fallbackSha --ref $fallback.fallbackRef --failed-sha $fallback.failedSha --failed-ref $fallback.failedRef --source-tag $fallback.sourceTag
+            if ($LASTEXITCODE -ne 0) { throw 'Failed to apply SQUID fallback to release-lock.json' }
+            $squidShaEffective = $fallback.fallbackSha
+            $squidTagEffective = $fallback.fallbackRef
+            $usedFallback = $true
+            $fallbackInfo = $fallback
+
+            $title = 'SQUID fallback active'
+            $bodyPath = '_squid-fallback-issue.md'
+            @(
+              "Latest SQUID revision ``$($fallback.failedRef)`` (``$($fallback.failedSha)``) failed CoA Plugin SDK qualification.",
+              "",
+              "Automated build fell back to the previous stable SQUID revision ``$($fallback.fallbackRef)`` (``$($fallback.fallbackSha)`` from ``$($fallback.sourceTag)``) so the daily release is not blocked.",
+              "",
+              "Run: https://github.com/$($env:GITHUB_REPOSITORY)/actions/runs/$($env:GITHUB_RUN_ID)"
+            ) | Set-Content -Path $bodyPath -Encoding utf8
+            $issues = gh issue list --repo $env:GITHUB_REPOSITORY --state open --search "`"$title`" in:title" --json number,title | ConvertFrom-Json
+            $existing = $issues | Where-Object { $_.title -eq $title } | Select-Object -First 1
+            if ($existing) {
+              gh issue edit $existing.number --repo $env:GITHUB_REPOSITORY --body-file $bodyPath
+            } else {
+              gh issue create --repo $env:GITHUB_REPOSITORY --title $title --body-file $bodyPath
+            }
+          }
+
+          $coreRep = Get-Content _plugin-qual-core.json -Raw | ConvertFrom-Json
+          $squidRep = Get-Content _plugin-qual-squid.json -Raw | ConvertFrom-Json
+          $combined = [ordered]@{
+            schema          = 1
+            result          = 'passed'
+            hostFingerprint = $coreRep.hostFingerprint
+            compiler        = $coreRep.compiler
+            plugins         = @($coreRep.plugins) + @($squidRep.plugins)
+          }
+          if ($usedFallback -and $fallbackInfo) { $combined['squidFallback'] = $fallbackInfo }
+          $combined | ConvertTo-Json -Depth 16 | Set-Content -Path '_plugin-qualification.json' -Encoding utf8
+
+          "SQUID_SHA=$squidShaEffective" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "SQUID_TAG=$squidTagEffective" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "squid_sha=$squidShaEffective" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "squid_tag=$squidTagEffective" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "squid_fallback=$($usedFallback.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Remove-Item -Recurse -Force '_sdk_tree'
+      - name: Update frozen source lock after SQUID fallback
+        if: inputs.plugin_host && steps.qualify_plugins.outputs.squid_fallback == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-lock-windows
+          overwrite: true
+          path: _release-lock/release-lock.json
+          if-no-files-found: error
       - name: Preserve plugin SDK qualification report
         if: always() && inputs.plugin_host
         uses: actions/upload-artifact@v4
@@ -356,6 +405,58 @@ jobs:
           path: _plugin-qualification.json
           if-no-files-found: ignore
           retention-days: 14
+      - name: Seed exact core history from the verified local object cache
+        id: cached-package-core
+        if: runner.environment == 'self-hosted'
+        shell: pwsh
+        env:
+          CORE_OBJECT_CACHE: ${{ vars.COA_CORE_OBJECT_CACHE }}
+        run: python -B scripts/prime_core_cache.py
+      - name: Core sources at the exact commit (full history, SQL order comes from it)
+        if: steps.cached-package-core.outputs.ready != 'true'
+        uses: actions/checkout@v7
+        with:
+          repository: Corfirean/azerothcore-wotlk-coa
+          ref: ${{ env.CORE_SHA }}
+          path: _core
+          fetch-depth: 0
+      - name: SQUID Playerbots at the exact unmodified commit
+        uses: actions/checkout@v7
+        with:
+          repository: Zyth45/mod-playerbots
+          ref: ${{ steps.qualify_plugins.outputs.squid_sha || env.SQUID_SHA }}
+          path: _core/modules/mod-playerbots
+      - name: Prepare pinned Dungeon Clear and reviewed validation patches
+        if: inputs.plugin_host != true
+        shell: pwsh
+        run: python -B scripts/prepare-external-modules.py --core _core
+      - name: Prepare pinned external modules for plugin host (without SQUID)
+        if: inputs.plugin_host == true
+        shell: pwsh
+        run: python -B scripts/prepare-external-modules.py --core _core --only dungeon-clear,mod-pbc
+      - name: Place Content Scaling and its content packs into the core tree (their SQL and configs ship with the release)
+        shell: pwsh
+        run: |
+          robocopy '_scaling' '_core\modules\mod-coa-content-scaling' /E /XD .git artifacts tools /NFL /NDL /NJH /NJS /NP | Out-Null
+          if ($LASTEXITCODE -ge 8) { throw "copying mod-coa-content-scaling failed ($LASTEXITCODE)" }
+          foreach ($pack in 'mod-coa-tbc-content', 'mod-coa-wotlk-content') {
+            robocopy "_scaling\content-packs\$pack" "_core\modules\$pack" /E /NFL /NDL /NJH /NJS /NP | Out-Null
+            if ($LASTEXITCODE -ge 8) { throw "copying $pack failed ($LASTEXITCODE)" }
+          }
+          $global:LASTEXITCODE = 0
+      - name: Assemble the release tree
+        shell: pwsh
+        env:
+          EFFECTIVE_SQUID_SHA: ${{ steps.qualify_plugins.outputs.squid_sha || env.SQUID_SHA }}
+          EFFECTIVE_SQUID_TAG: ${{ steps.qualify_plugins.outputs.squid_tag || env.SQUID_TAG }}
+        run: ./scripts/assemble-tree.ps1 -Binaries _binaries -Core _core -Bots _bots -Out _tree -Manager _manager -CoreSha $env:CORE_SHA -BotsSha $env:BOTS_SHA -ScalingSha $env:SCALING_SHA -SquidSha $env:EFFECTIVE_SQUID_SHA -SquidTag $env:EFFECTIVE_SQUID_TAG
+      - name: Embed recommended plugins into the release tree
+        if: inputs.plugin_host
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path '_tree/Core/plugins' | Out-Null
+          python -I scripts/preview-recommended.py _release-lock/release-lock.json _tree/Core/plugins/recommended.json
+          if ($LASTEXITCODE) { throw 'preview-recommended.py failed' }
       - name: Restore frozen navigation data
         shell: pwsh
         run: python scripts/restore-navigation.py --lock _release-lock/release-lock.json --tree _tree --download _navigation-download
@@ -542,8 +643,8 @@ jobs:
   qualify-upgrade:
     needs: package
     if: ${{ !cancelled() && needs.package.result == 'success' }}
-    runs-on: ${{ fromJSON(vars.COA_WINDOWS_RUNNER || '["self-hosted","Windows","X64","coa-persistent"]') }}
-    timeout-minutes: 90
+    runs-on: ${{ fromJSON(inputs.plugin_host && '["windows-2025"]' || vars.COA_WINDOWS_RUNNER || '["self-hosted","Windows","X64","coa-persistent"]') }}
+    timeout-minutes: 120
     permissions:
       actions: read
       contents: read
@@ -591,6 +692,10 @@ jobs:
         run: |
           python scripts/upgrade-sources.py --lock _release-lock/release-lock.json --download _upgrade-sources --packages --tool _tools/coa-release.exe --roles "base,$env:UPGRADE_ROLE"
           if ($LASTEXITCODE) { throw 'Locked upgrade fixture verification failed.' }
+      - name: Install pinned MSVC toolset for plugin rebuild qualification
+        if: inputs.plugin_host && runner.environment != 'self-hosted'
+        shell: pwsh
+        run: ./scripts/install-pinned-msvc.ps1 -Toolset '14.44'
       - name: Qualify Manager upgrade from ${{ matrix.role }}
         shell: pwsh
         run: |
@@ -625,7 +730,7 @@ jobs:
   publish:
     needs: [package, qualify-upgrade]
     if: ${{ !cancelled() && needs.package.result == 'success' && needs.qualify-upgrade.result == 'success' }}
-    runs-on: ${{ fromJSON(vars.COA_WINDOWS_RUNNER || '["self-hosted","Windows","X64","coa-persistent"]') }}
+    runs-on: ${{ fromJSON(inputs.plugin_host && '["windows-2025"]' || vars.COA_WINDOWS_RUNNER || '["self-hosted","Windows","X64","coa-persistent"]') }}
     timeout-minutes: 45
     env:
       GH_TOKEN: ${{ github.token }}

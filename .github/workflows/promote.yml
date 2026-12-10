@@ -61,7 +61,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   promote:
-    runs-on: ${{ fromJSON(inputs.runner == 'hosted' && '["windows-latest"]' || vars.COA_WINDOWS_RUNNER || '["self-hosted","Windows","X64","coa-persistent"]') }}
+    runs-on: ${{ fromJSON(inputs.runner == 'hosted' && '["windows-2025"]' || vars.COA_WINDOWS_RUNNER || '["self-hosted","Windows","X64","coa-persistent"]') }}
     timeout-minutes: 30
     defaults:
       run:
