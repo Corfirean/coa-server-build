@@ -1,0 +1,46 @@
+# The one Linux toolchain for the Modules Preview: the plugin host (worldserver + SDK) is compiled in this image by CI,
+# and the Manager compiles the users' modules in the very same image, pulled by digest. It plays the part the pinned
+# MSVC 14.44 toolset plays on Windows: a plugin must be built by the compiler, standard library and Boost the host was
+# built with, or it is refused (ABI fingerprint) or, worse, loads and misbehaves.
+#
+#   docker buildx build -f docker/Dockerfile.plugin-builder -t coa-plugin-builder docker
+#
+# The image is built once per change of this file and then referenced by digest only (core
+# tools/plugin-sdk/toolchain.json, linux.digest). Never rebuild it for a release: apt moves, so a rebuild is a new
+# toolchain and a new fingerprint.
+#
+# It holds no sources. The Manager mounts the staging folder, the SDK and each module source tree at their own host
+# paths and runs as the user's uid (docker run --user uid:gid --network none -e HOME=/tmp), so nothing here may depend
+# on a home folder or on network access during a build.
+ARG UBUNTU_IMAGE=ubuntu:26.04@sha256:f144425ff09be612d6d9ad965196e9cdc23dae1f42110a8a11a3e9a8198759f7
+
+FROM ${UBUNTU_IMAGE}
+ARG DEBIAN_FRONTEND=noninteractive
+
+# The package set is the one docker/Dockerfile.linux compiles the server with, plus binutils/file for the plugin checks
+# (readelf, nm) and python3 for the SDK export.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        build-essential ccache clang cmake ninja-build git ca-certificates \
+        libboost-all-dev libssl-dev libreadline-dev zlib1g-dev libbz2-dev liblzma-dev libncurses-dev \
+        default-libmysqlclient-dev libmysql++-dev libicu-dev libstdc++-16-dev \
+        binutils file python3 \
+    && rm -rf /var/lib/apt/lists/*
+
+# What the image is, readable without starting a compiler: the Manager shows it and CI records it next to the SDK.
+RUN set -eu; \
+    clang_version="$(clang++ -dumpversion)"; \
+    boost_version="$(dpkg-query -W -f='${Version}' libboost-dev)"; \
+    libstdcxx_version="$(dpkg-query -W -f='${Version}' libstdc++-16-dev)"; \
+    cmake_version="$(cmake --version | head -n1 | awk '{print $3}')"; \
+    ninja_version="$(ninja --version)"; \
+    glibc_version="$(dpkg-query -W -f='${Version}' libc6)"; \
+    printf '{\n  "schema": 1,\n  "compiler": "Clang-%s",\n  "clang": "%s",\n  "libstdcxx": "%s",\n  "boost": "%s",\n  "glibc": "%s",\n  "cmake": "%s",\n  "ninja": "%s"\n}\n' \
+        "$clang_version" "$clang_version" "$libstdcxx_version" "$boost_version" "$glibc_version" "$cmake_version" "$ninja_version" \
+        > /etc/coa-toolchain.json; \
+    cat /etc/coa-toolchain.json
+
+ENV CC=clang CXX=clang++ HOME=/tmp
+LABEL org.opencontainers.image.source="https://github.com/Corfirean/coa-server-build" \
+      org.opencontainers.image.description="CoA plugin toolchain: compiles the Modules Preview plugin host and its modules on Linux"
+WORKDIR /tmp

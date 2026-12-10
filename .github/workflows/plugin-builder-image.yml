@@ -1,0 +1,71 @@
+﻿name: plugin-builder-image
+
+# Builds the Linux plugin toolchain image (docker/Dockerfile.plugin-builder), proves the dlopen/export mechanics the
+# Linux plugin host relies on, and, only when asked, pushes it to GHCR. The digest it prints is what the core pins in
+# tools/plugin-sdk/toolchain.json (linux.digest); the Manager pulls the image by that digest only.
+#
+# Run it by hand when the Dockerfile changes, never per release: apt moves, so every rebuild is a new toolchain.
+
+on:
+  workflow_dispatch:
+    inputs:
+      push:
+        description: Push the image to ghcr.io (publishes it; needs the owner's OK)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE: ghcr.io/corfirean/coa-plugin-builder
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Tag from the Dockerfile
+        id: tag
+        run: echo "tag=t-$(sha256sum docker/Dockerfile.plugin-builder | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - name: Build
+        uses: docker/build-push-action@v6
+        with:
+          context: docker
+          file: docker/Dockerfile.plugin-builder
+          load: true
+          tags: coa-plugin-builder:local
+      - name: Self-test (export-dynamic, forced symbol, dlopen, .coapl, exceptions across the boundary)
+        run: |
+          mkdir -p _selftest
+          docker run --rm --user "$(id -u):$(id -g)" --network none \
+            -v "$PWD/scripts:/scripts:ro" -v "$PWD/_selftest:$PWD/_selftest" \
+            coa-plugin-builder:local sh /scripts/plugin-builder-selftest.sh "$PWD/_selftest/work"
+      - name: Toolchain record
+        run: |
+          docker run --rm coa-plugin-builder:local cat /etc/coa-toolchain.json | tee toolchain-linux.json
+          {
+            echo '### Plugin builder'
+            echo '```json'
+            cat toolchain-linux.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Push
+        if: inputs.push
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker tag coa-plugin-builder:local "$IMAGE:$TAG"
+          docker push "$IMAGE:$TAG"
+          digest="$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$TAG")"
+          echo "Pinned reference: \`$digest\`" >> "$GITHUB_STEP_SUMMARY"
+          jq --arg ref "$digest" '. + {image: $ref}' toolchain-linux.json > toolchain-linux.pinned.json
+          mv toolchain-linux.pinned.json toolchain-linux.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plugin-builder-toolchain
+          path: toolchain-linux.json
