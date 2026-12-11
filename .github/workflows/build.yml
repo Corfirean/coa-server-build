@@ -215,8 +215,10 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             _manager/target
-          key: trusted-release-cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('_manager/Cargo.lock') }}-${{ github.run_id }}
-          restore-keys: trusted-release-cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('_manager/Cargo.lock') }}-
+          key: trusted-release-cargo-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('_manager/Cargo.lock') }}-${{ needs.resolve.outputs.manager }}
+          restore-keys: |
+            trusted-release-cargo-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('_manager/Cargo.lock') }}-
+            trusted-release-cargo-v2-${{ runner.os }}-${{ runner.arch }}-
       - name: Build coa-release and the repack launcher
         shell: pwsh
         run: |
@@ -235,7 +237,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             _manager/target
-          key: trusted-release-cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('_manager/Cargo.lock') }}-${{ github.run_id }}
+          key: trusted-release-cargo-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('_manager/Cargo.lock') }}-${{ needs.resolve.outputs.manager }}
       - name: Upload release tools for plugin builders
         uses: actions/upload-artifact@v4
         with:
@@ -250,7 +252,7 @@ jobs:
     needs: [resolve, binaries, reuse, release-tool]
     if: ${{ !cancelled() && inputs.plugin_host && inputs.plugins_run_id == '' && needs.release-tool.result == 'success' && (needs.binaries.result == 'success' || needs.reuse.result == 'success') }}
     runs-on: windows-2025
-    timeout-minutes: 180
+    timeout-minutes: 210
     strategy:
       fail-fast: false
       matrix:
@@ -292,43 +294,49 @@ jobs:
         shell: pwsh
         run: ./scripts/install-pinned-msvc.ps1 -Toolset '14.44'
       - name: Configure plugin compiler cache environment
-        if: matrix.plugin != 'playerbots'
         shell: pwsh
         run: |
+          $lock = Get-Content _release-lock/release-lock.json -Raw | ConvertFrom-Json
+          $pluginCacheSha = switch ($env:PLUGIN_ID) {
+            'companions'      { $env:BOTS_SHA }
+            'content-scaling' { $env:SCALING_SHA }
+            'playerbots'      { "$($env:SQUID_SHA)-$($lock.components.'dungeon-clear'.sha)" }
+            default           { 'unknown' }
+          }
+          $cacheSize = if ($env:PLUGIN_ID -eq 'playerbots') { '2500M' } else { '1G' }
           "SCCACHE_DIR=$env:RUNNER_TEMP/sccache" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
-          "SCCACHE_CACHE_SIZE=4G" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          "SCCACHE_CACHE_SIZE=$cacheSize" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
           "SCCACHE_IGNORE_SERVER_IO_ERROR=1" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          "PLUGIN_CACHE_SHA=$pluginCacheSha" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
       - name: Install pinned sccache for plugin builds
-        if: matrix.plugin != 'playerbots'
         id: sccache
         continue-on-error: true
         uses: mozilla-actions/sccache-action@d651010b8da762cde178750d8eda7b5febfe147a # v0.0.9
         with:
           version: v0.10.0
       - name: Restore plugin compiler cache
-        if: matrix.plugin != 'playerbots'
         id: plugin-cache
         uses: actions/cache/restore@v6
         continue-on-error: true
         with:
           path: ${{ runner.temp }}/sccache
-          key: trusted-plugin-sccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.plugin }}-${{ hashFiles('_binaries/pair.json') }}-${{ github.run_id }}
+          key: trusted-plugin-sccache-v2-${{ runner.os }}-${{ runner.arch }}-${{ matrix.plugin }}-${{ hashFiles('_binaries/pair.json') }}-${{ env.PLUGIN_CACHE_SHA }}
           restore-keys: |
-            trusted-plugin-sccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.plugin }}-${{ hashFiles('_binaries/pair.json') }}-
-            trusted-plugin-sccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.plugin }}-
+            trusted-plugin-sccache-v2-${{ runner.os }}-${{ runner.arch }}-${{ matrix.plugin }}-${{ hashFiles('_binaries/pair.json') }}-
+            trusted-plugin-sccache-v2-${{ runner.os }}-${{ runner.arch }}-${{ matrix.plugin }}-
       - name: Build and qualify official plugin (${{ matrix.plugin }})
+        id: build_plugin
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          if ($env:PLUGIN_ID -ne 'playerbots') {
-            $sccacheExe = Get-Command sccache.exe -ErrorAction SilentlyContinue
-            if ($sccacheExe) {
-              sccache --zero-stats | Out-Null
-              $env:COA_COMPILER_LAUNCHER = $sccacheExe.Source
-            }
+          $sccacheExe = Get-Command sccache.exe -ErrorAction SilentlyContinue
+          if ($sccacheExe) {
+            sccache --zero-stats | Out-Null
+            $env:COA_COMPILER_LAUNCHER = $sccacheExe.Source
           }
-          $sdkCore = '_sdk_tree/Core'
-          if (Test-Path '_sdk_tree') { Remove-Item -Recurse -Force '_sdk_tree' }
+          $sdkTreeAbs = Join-Path $env:RUNNER_TEMP 's'
+          $sdkCore = Join-Path $sdkTreeAbs 'Core'
+          if (Test-Path $sdkTreeAbs) { Remove-Item -Recurse -Force $sdkTreeAbs }
           New-Item -ItemType Directory -Force -Path $sdkCore | Out-Null
           Copy-Item '_binaries/worldserver.exe' $sdkCore -Force
           Copy-Item '_binaries/authserver.exe' $sdkCore -Force
@@ -349,9 +357,8 @@ jobs:
           New-Item -ItemType Directory -Force -Path '_prebuilt' | Out-Null
 
           $tool = (Resolve-Path '_tools/coa-release.exe').Path
-          $sdkTreeAbs = (Resolve-Path '_sdk_tree').Path
           $prebuiltAbs = (Resolve-Path '_prebuilt').Path
-          $stagingRootAbs = Join-Path $env:RUNNER_TEMP 'coa-qualify-plugins'
+          $stagingRootAbs = Join-Path $env:RUNNER_TEMP 'p'
           $pluginId = $env:PLUGIN_ID
           $reportPath = Join-Path $prebuiltAbs "qualification-$pluginId.json"
 
@@ -408,25 +415,34 @@ jobs:
         with:
           name: windows-plugin-build-failure-${{ matrix.plugin }}
           path: |
-            ${{ runner.temp }}/coa-qualify-plugins/**/build.log
-            ${{ runner.temp }}/coa-qualify-plugins/**/run_build.bat
-            ${{ runner.temp }}/coa-qualify-plugins/**/CMakeLists.txt
+            ${{ runner.temp }}/p/**/build.log
+            ${{ runner.temp }}/p/**/run_build.bat
+            ${{ runner.temp }}/p/**/CMakeLists.txt
           if-no-files-found: ignore
           retention-days: 7
       - name: Flush plugin compiler cache
-        if: always() && matrix.plugin != 'playerbots' && steps.sccache.outcome == 'success'
+        id: sccache_flush
+        if: always() && steps.sccache.outcome == 'success'
         continue-on-error: true
         shell: pwsh
         run: |
           sccache --show-stats
+          sccache --show-stats --stats-format json | Set-Content plugin-cache-stats.json -Encoding utf8NoBOM
+          python scripts/cache-summary.py plugin-cache-stats.json
+          $stats = (Get-Content plugin-cache-stats.json -Raw | ConvertFrom-Json).stats
+          $misses = 0
+          foreach ($p in $stats.cache_misses.counts.PSObject.Properties) { $misses += [int64]$p.Value }
+          $hasFiles = (Test-Path $env:SCCACHE_DIR) -and $null -ne (Get-ChildItem $env:SCCACHE_DIR -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1)
+          $shouldSave = ($misses -gt 0 -and $hasFiles).ToString().ToLowerInvariant()
+          "should_save=$shouldSave" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           sccache --stop-server
       - name: Save plugin compiler cache
-        if: always() && matrix.plugin != 'playerbots' && steps.sccache.outcome == 'success'
+        if: always() && steps.sccache.outcome == 'success' && steps.plugin-cache.outputs.cache-primary-key != '' && steps.plugin-cache.outputs.cache-hit != 'true' && steps.sccache_flush.outputs.should_save == 'true'
         continue-on-error: true
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/sccache
-          key: ${{ steps.plugin-cache.outputs.cache-primary-key }}
+          key: ${{ steps.plugin-cache.outputs.cache-primary-key }}${{ steps.build_plugin.outcome != 'success' && format('-partial-{0}-{1}', github.run_id, github.run_attempt) || '' }}
       - name: Preserve prebuilt plugin package
         uses: actions/upload-artifact@v4
         with:
@@ -481,8 +497,10 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             _manager/target
-          key: trusted-release-cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('_manager/Cargo.lock') }}-${{ github.run_id }}
-          restore-keys: trusted-release-cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('_manager/Cargo.lock') }}-
+          key: trusted-release-cargo-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('_manager/Cargo.lock') }}-${{ needs.resolve.outputs.manager }}
+          restore-keys: |
+            trusted-release-cargo-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('_manager/Cargo.lock') }}-
+            trusted-release-cargo-v2-${{ runner.os }}-${{ runner.arch }}-
       - name: Download prebuilt release tools
         if: inputs.plugin_host
         uses: actions/download-artifact@v4
@@ -518,7 +536,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             _manager/target
-          key: trusted-release-cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('_manager/Cargo.lock') }}-${{ github.run_id }}
+          key: trusted-release-cargo-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('_manager/Cargo.lock') }}-${{ needs.resolve.outputs.manager }}
       - name: Bots module at the exact commit
         uses: actions/checkout@v7
         with:
