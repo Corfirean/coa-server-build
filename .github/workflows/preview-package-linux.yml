@@ -214,9 +214,15 @@ jobs:
           retention-days: 7
           compression-level: 0
 
+  e2e:
+    needs: package
+    uses: ./.github/workflows/preview-linux-e2e.yml
+    with:
+      manager_ref: ${{ inputs.manager_ref }}
+
   publish:
     name: Publish pre-release and preview-linux pointer
-    needs: [resolve, host, package]
+    needs: [resolve, host, package, e2e]
     if: inputs.publish == true
     runs-on: ubuntu-latest
     env:
