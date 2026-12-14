@@ -43,6 +43,10 @@ on:
         type: boolean
         description: Publish the unsigned package as a linux candidate release (off when a caller only needs the artifact)
         default: true
+      stable_lock:
+        type: string
+        description: Rebuild a published stable release from its own release-lock.json (its version); the ref inputs must equal its commits
+        default: ''
     secrets:
       COA_SIGNING_KEY:
         required: false
@@ -109,6 +113,14 @@ jobs:
         with:
           name: release-lock
           path: _release-lock
+      - name: Reuse the stable release's source lock
+        if: inputs.stable_lock != ''
+        env:
+          STABLE_LOCK: ${{ inputs.stable_lock }}
+        run: |
+          set -euo pipefail
+          [[ "$STABLE_LOCK" =~ ^0\.[0-9]{6}\.[0-9]+$ ]] || { echo "bad stable version $STABLE_LOCK"; exit 1; }
+          gh release download "server-$STABLE_LOCK" --repo "$GITHUB_REPOSITORY" -p release-lock.json -D _release-lock
       - name: Freeze all sources before compilation
         id: lock
         run: python3 scripts/candidate-lock.py
