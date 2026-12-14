@@ -45,7 +45,7 @@ on:
         default: true
       compile_fixes:
         type: string
-        description: 'Test only, never with publish_candidate: "core:<sha> bots:<sha> ..." commits applied to the sources for the compile; SQL and package files stay those of the lock'
+        description: 'Test only, never with publish_candidate: "core:<sha> bots:<sha> manager:<sha> ..." commits applied to the sources for the compile (manager: to the release tools); SQL and package files stay those of the lock'
         default: ''
       stable_lock:
         type: string
@@ -191,7 +191,7 @@ jobs:
           [ "$PUBLISH" != "true" ] || { echo "compile_fixes is for unpublished test builds only"; exit 1; }
           for fix in $FIXES; do
             repo=${fix%%:*}; sha=${fix#*:}
-            case "$repo" in core) dir=_core ;; bots) dir=_bots ;; *) echo "unknown repository $repo"; exit 1 ;; esac
+            case "$repo" in core) dir=_core ;; bots) dir=_bots ;; manager) dir=_manager ;; *) echo "unknown repository $repo"; exit 1 ;; esac
             [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "full commit sha needed: $fix"; exit 1; }
             git -C "$dir" fetch -q origin "$sha"
             git -C "$dir" -c user.name=ci -c user.email=ci@localhost cherry-pick -n "$sha"

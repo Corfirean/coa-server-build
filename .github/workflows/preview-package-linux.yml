@@ -45,7 +45,7 @@ on:
         default: '0.9.21'
         type: string
       stable_compile_fixes:
-        description: 'Test only (refused with publish): "core:<sha> bots:<sha>" fixes the Linux compile of the stable sources needs'
+        description: 'Test only (refused with publish): "core:<sha> bots:<sha> manager:<sha>" fixes the Linux build of the stable sources needs'
         default: ''
         type: string
       publish:
