@@ -44,6 +44,10 @@ on:
         description: 'Oldest preview Manager that may install it (the first one with Linux Modules Preview)'
         default: '0.9.21'
         type: string
+      stable_compile_fixes:
+        description: 'Test only (refused with publish): "core:<sha> bots:<sha>" fixes the Linux compile of the stable sources needs'
+        default: ''
+        type: string
       publish:
         description: 'Publish the pre-release and move the preview-linux channel to it'
         required: true
@@ -77,6 +81,7 @@ jobs:
       CORE_REF: ${{ inputs.core_ref }}
       BUILDER_IMAGE: ${{ inputs.builder_image }}
       PUBLISH: ${{ inputs.publish }}
+      FIXES: ${{ inputs.stable_compile_fixes }}
     steps:
       - name: Version and the stable release's commits
         id: v
@@ -84,6 +89,9 @@ jobs:
           set -euo pipefail
           [[ "$STABLE" =~ ^0\.[0-9]{6}\.[0-9]+$ ]] || { echo "bad stable version $STABLE"; exit 1; }
           [[ "$N" =~ ^[0-9]{1,2}$ ]] && [ "$N" -ge 1 ] || { echo "preview_number must be 1-99"; exit 1; }
+          if [ "$PUBLISH" = "true" ] && [ -n "$FIXES" ]; then
+            echo "A published preview is made from stable sources that compile unchanged"; exit 1
+          fi
           if [ "$PUBLISH" = "true" ] && [[ ! "$BUILDER_IMAGE" =~ ^ghcr\.io/.+@sha256:[0-9a-f]{64}$ ]]; then
             echo "Publishing needs the pinned builder image (ghcr.io/...@sha256:...): a locally built image is for tests only"; exit 1
           fi
@@ -129,6 +137,7 @@ jobs:
       manager_ref: ${{ needs.resolve.outputs.manager }}
       publish_candidate: false
       stable_lock: ${{ inputs.stable_version }}
+      compile_fixes: ${{ inputs.stable_compile_fixes }}
 
   host:
     needs: resolve

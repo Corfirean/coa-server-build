@@ -43,6 +43,10 @@ on:
         type: boolean
         description: Publish the unsigned package as a linux candidate release (off when a caller only needs the artifact)
         default: true
+      compile_fixes:
+        type: string
+        description: 'Test only, never with publish_candidate: "core:<sha> bots:<sha> ..." commits applied to the sources for the compile; SQL and package files stay those of the lock'
+        default: ''
       stable_lock:
         type: string
         description: Rebuild a published stable release from its own release-lock.json (its version); the ref inputs must equal its commits
@@ -177,6 +181,22 @@ jobs:
           repository: Corfirean/mod-coa-content-scaling
           ref: ${{ needs.resolve.outputs.scaling }}
           path: _scaling
+      - name: Compile fixes (test only)
+        if: inputs.compile_fixes != ''
+        env:
+          FIXES: ${{ inputs.compile_fixes }}
+          PUBLISH: ${{ inputs.publish_candidate }}
+        run: |
+          set -euo pipefail
+          [ "$PUBLISH" != "true" ] || { echo "compile_fixes is for unpublished test builds only"; exit 1; }
+          for fix in $FIXES; do
+            repo=${fix%%:*}; sha=${fix#*:}
+            case "$repo" in core) dir=_core ;; bots) dir=_bots ;; *) echo "unknown repository $repo"; exit 1 ;; esac
+            [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "full commit sha needed: $fix"; exit 1; }
+            git -C "$dir" fetch -q origin "$sha"
+            git -C "$dir" -c user.name=ci -c user.email=ci@localhost cherry-pick -n "$sha"
+            echo "compile fix $repo $sha:"; git -C "$dir" diff --stat HEAD
+          done
       - name: Resolve the SQUID release tag to an exact commit
         id: squid
         env:
