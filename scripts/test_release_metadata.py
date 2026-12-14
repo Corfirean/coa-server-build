@@ -202,9 +202,19 @@ class MetadataTests(unittest.TestCase):
 
     def test_failed_or_ambiguous_steps_never_become_passed(self):
         for jobs in ([], [{'html_url': 'url', 'steps': [{'name': 'compile', 'conclusion': 'failure', 'number': 1}]}]):
-            with patch.object(metadata, 'api', return_value={'jobs': jobs}):
+            with patch.object(metadata, 'api', return_value={'jobs': jobs}), patch.object(metadata.time, 'sleep'):
                 with self.assertRaises(RuntimeError):
                     metadata.evidence_steps('owner/repo', '1', {'build': 'compile'})
+
+    def test_evidence_steps_retries_until_step_appears(self):
+        responses = [
+            {'jobs': [{'html_url': 'url', 'steps': []}]},
+            {'jobs': [{'html_url': 'https://github.com/o/r/actions/runs/1/job/2', 'steps': [{'name': 'compile', 'conclusion': 'success', 'number': 4}]}]},
+        ]
+        with patch.object(metadata, 'api', side_effect=responses), patch.object(metadata.time, 'sleep') as sleep_mock:
+            out = metadata.evidence_steps('owner/repo', '1', {'build': 'compile'}, attempts=3, pause=1)
+        self.assertEqual(out['build']['result'], 'passed')
+        sleep_mock.assert_called_once_with(1)
 
     def test_linux_config_smoke_does_not_claim_database_startup(self):
         self.lock['upgradeSources'] = []
