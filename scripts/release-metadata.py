@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 import subprocess
+import time
 from pathlib import Path
 from migration_evidence import validate as validate_migrations
 
@@ -26,12 +27,20 @@ def api(path):
     return json.loads(subprocess.check_output(['gh', 'api', path], text=True))
 
 
-def evidence_steps(repo, run_id, step_names):
-    jobs = api(f'repos/{repo}/actions/runs/{run_id}/jobs?per_page=100')['jobs']
+def evidence_steps(repo, run_id, step_names, attempts=12, pause=10):
+    # The API records a step's conclusion a little after the step ends: the step just before this script may not
+    # show as successful yet. Wait for a missing step; an ambiguous one is an error at once.
+    for attempt in range(attempts):
+        jobs = api(f'repos/{repo}/actions/runs/{run_id}/jobs?per_page=100')['jobs']
+        found = {name: [(job, step) for job in jobs for step in job.get('steps', [])
+                        if step['name'] == name and step['conclusion'] == 'success']
+                 for name in step_names.values()}
+        if any(len(m) > 1 for m in found.values()) or all(found.values()) or attempt == attempts - 1:
+            break
+        time.sleep(pause)
     evidence = {}
     for gate, step_name in step_names.items():
-        matches = [(job, step) for job in jobs for step in job.get('steps', [])
-                   if step['name'] == step_name and step['conclusion'] == 'success']
+        matches = found[step_name]
         if len(matches) != 1:
             raise RuntimeError('Missing or ambiguous successful step: ' + step_name)
         job, step = matches[0]
