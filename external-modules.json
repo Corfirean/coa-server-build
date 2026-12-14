@@ -3,15 +3,19 @@
   "modules": {
     "squid": {
       "repository": "Zyth45/mod-playerbots",
-      "sha": "fa4cfd31997367b3e574a2b89b858c4669ff53fb",
-      "patch": "patches/squid-coa-validation.patch",
-      "patchSha256": "9b101db17369fb5a6af3f7e99323f7770eb8650ba3b5e9b3970bf09a0ef5d32f"
+      "sha": "02bbbc3f8ec943c39cdaecf0e54bc714a5ecfad8"
     },
     "dungeon-clear": {
       "repository": "Zyth45/mod-dungeon-clear",
-      "sha": "9a9d09cf512e0a883af9cda6973445b81c123b13",
+      "sha": "373e974fe8a7ed662051209022d8d9f0ed99fc4c",
       "patch": "patches/dungeon-clear-coa-validation.patch",
-      "patchSha256": "956f278865e22ee75c984ca22ff8238150b5886c9934ddfe64dd9c832c912dcc"
+      "patchSha256": "0cdf4a5cfc7d9c489c594a30994bc3c7ef594cc9237bc4fcd4ac770b0fae10b8"
+    },
+    "mod-pbc": {
+      "repository": "deseven/mod-pbc",
+      "sha": "b37a442a4c971480d4a96099f58323e400ba4ac8",
+      "patch": "patches/mod-pbc-coa-migration.patch",
+      "patchSha256": "8287cb8846080d2c48fbb4f3d8273af4089e13f27264ff76b94e487de15728b8"
     }
   }
 }

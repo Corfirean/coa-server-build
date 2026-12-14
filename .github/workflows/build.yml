@@ -226,9 +226,16 @@ jobs:
             _manager/target
           key: trusted-release-cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('_manager/Cargo.lock') }}-${{ github.run_id }}
           restore-keys: trusted-release-cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('_manager/Cargo.lock') }}-
-      - name: Build coa-release
+      - name: Build coa-release and the repack launcher
         shell: pwsh
-        run: cargo build --release -p coa-release --manifest-path _manager/Cargo.toml
+        run: |
+          cargo build --release -p coa-release --manifest-path _manager/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { throw 'coa-release did not build.' }
+          # The repack launcher (Scripts/coa-launcher.exe) exists from the Manager revision that ports manage.py.
+          if (Test-Path _manager/crates/coa-launcher/Cargo.toml) {
+            cargo build --release -p coa-launcher --manifest-path _manager/Cargo.toml
+            if ($LASTEXITCODE -ne 0) { throw 'coa-launcher did not build.' }
+          }
       - name: Preserve compiled release tooling before database qualification
         if: steps.release-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
@@ -342,6 +349,20 @@ jobs:
         shell: pwsh
         run: |
           $fixture = (Resolve-Path coa-schema-fixture-build).Path
+          $settings = Join-Path $fixture 'Settings/repack.json'
+          $config = Get-Content -LiteralPath $settings -Raw | ConvertFrom-Json
+          $reservations = [System.Collections.Generic.List[System.Net.Sockets.TcpListener]]::new()
+          try {
+            foreach ($key in 'mysqlPort', 'authPort', 'worldPort', 'raPort') {
+              $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+              $listener.Start()
+              $reservations.Add($listener)
+              $config.$key = $listener.LocalEndpoint.Port
+            }
+            $config | ConvertTo-Json -Depth 16 | Set-Content -LiteralPath $settings -Encoding utf8NoBOM
+          } finally {
+            foreach ($listener in $reservations) { $listener.Stop() }
+          }
           $priorLogs = Join-Path $fixture 'Core/Logs'
           if (Test-Path -LiteralPath $priorLogs) {
             Move-Item -LiteralPath $priorLogs -Destination (Join-Path $fixture 'Core/qualification-prior-logs')
@@ -551,7 +572,7 @@ jobs:
     needs: [package, qualify-upgrade]
     if: ${{ !cancelled() && needs.package.result == 'success' && needs.qualify-upgrade.result == 'success' }}
     runs-on: ${{ fromJSON(vars.COA_WINDOWS_RUNNER || '["self-hosted","Windows","X64","coa-persistent"]') }}
-    timeout-minutes: 45
+    timeout-minutes: 100
     env:
       GH_TOKEN: ${{ github.token }}
       EXPECTED_MANIFEST_SHA256: ${{ needs.package.outputs.manifest_sha256 }}

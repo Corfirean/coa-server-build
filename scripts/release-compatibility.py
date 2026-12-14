@@ -36,7 +36,7 @@ def matrix(manifest, lock, sources, platform):
         versions = versions[1:]
         databases = {version: databases[version] for version in versions}
     return {'schema': 1, 'platform': platform, 'coreCommit': revisions['core']['sha'],
-            'moduleCommits': {name: revisions[name]['sha'] for name in ('bots', 'scaling', 'squid', 'races', 'dungeon-clear') if name in revisions},
+            'moduleCommits': {name: revisions[name]['sha'] for name in ('bots', 'scaling', 'squid', 'races', 'dungeon-clear', 'mod-pbc') if name in revisions},
             'clientPatchVersion': version, 'sourceVersions': versions, 'sourceDatabases': databases}
 
 
@@ -74,6 +74,14 @@ def apply(folder, lock_path, sources_folder, platform, tool, schema_base=None):
 
 
 def minimum_manager(requested, client_patch_version, isolated_validation=False):
+    newest = lambda *versions: max(versions, key=lambda version: tuple(int(part) for part in version.split('.')))
+    # Custom Races 2.0.2 adds the retail body cache, the subclass client patches and the newer subclass addon; only
+    # Manager 0.9.15 installs that client, earlier Managers would leave 2.0 beside a 2.0.2 server.
+    if tuple(int(part) for part in client_patch_version.split('.')) >= (2, 0, 2):
+        return newest(requested, '0.9.15')
+    # Custom Races V2 has its own client (CoACustomRace.exe, 76 archives); earlier Managers install the 1.9.2 one.
+    if tuple(int(part) for part in client_patch_version.split('.')) >= (2, 0):
+        return newest(requested, '0.9.13')
     if isolated_validation:
         return max((requested, '0.9.8'), key=lambda version: tuple(int(part) for part in version.split('.')))
     # Earlier public Managers treated test coverage as an exclusive allowlist.
@@ -85,13 +93,20 @@ def minimum_manager(requested, client_patch_version, isolated_validation=False):
     return max((requested, floor), key=lambda version: tuple(int(part) for part in version.split('.')))
 
 
+
+def executable_path(value):
+    # Python on this Windows build cannot start a bare relative path with forward slashes
+    # (WinError 2), so make any path-like tool argument absolute; bare names still use PATH.
+    return str(Path(value).resolve()) if ('/' in value or '\\' in value) else value
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--dir', required=True, type=Path)
     parser.add_argument('--lock', required=True, type=Path)
     parser.add_argument('--sources', required=True, type=Path)
     parser.add_argument('--platform', required=True)
-    parser.add_argument('--tool', required=True)
+    parser.add_argument('--tool', required=True, type=executable_path)
     parser.add_argument('--schema-base', required=True, type=Path)
     args = parser.parse_args()
     apply(args.dir, args.lock, args.sources, args.platform, args.tool, args.schema_base)

@@ -20,13 +20,20 @@ Get-ChildItem "$Binaries/*.dll" | Copy-Item -Destination "$Out/Core/" -Force
 
 Copy-Item "$Core/src/server/apps/worldserver/worldserver.conf.dist" "$Out/Core/configs/" -Force
 Copy-Item "$Core/src/server/apps/authserver/authserver.conf.dist" "$Out/Core/configs/" -Force
+# SQUID ships its own mod_ahbot.conf.dist for its auction house bot, which the CoA build does not load (the core's
+# mod-ah-bot-plus owns that file name). Keep the core module's template.
 Get-ChildItem "$Core/modules" -Directory | ForEach-Object {
-    Get-ChildItem "$($_.FullName)/conf/*.dist" -ErrorAction SilentlyContinue | Copy-Item -Destination "$Out/Core/configs/modules/" -Force
+    $module = $_.Name
+    Get-ChildItem "$($_.FullName)/conf/*.dist" -ErrorAction SilentlyContinue |
+        Where-Object { -not ($module -eq 'mod-playerbots' -and $_.Name -eq 'mod_ahbot.conf.dist') } |
+        Copy-Item -Destination "$Out/Core/configs/modules/" -Force
 }
 Copy-Item "$Bots/module/conf/mod_coa_playerbots.conf.dist" "$Out/Core/configs/modules/" -Force
 # The CoA compatibility settings live in the core, not in a module folder. They must be active: without CoA.Enable = 1
 # the world server rejects the Ascension client's extension packets and drops the connection after login.
 Copy-Item "$Core/src/server/coa/conf/coa.conf.dist" "$Out/Core/configs/modules/" -Force
+python "$PSScriptRoot/package-mod-pbc.py" --module "$Core/modules/mod-pbc" --out $Out
+if ($LASTEXITCODE -ne 0) { throw 'Playerbot Characters packaging failed.' }
 # Both bot modules compile together, but SQUID starts disabled on a new installation.
 $squidConfig = "$Out/Core/configs/modules/playerbots.conf.dist"
 (Get-Content $squidConfig -Raw) -replace '(?m)^AiPlayerbot.Enabled\s*=\s*1\s*$', 'AiPlayerbot.Enabled = 0' |
@@ -34,6 +41,13 @@ $squidConfig = "$Out/Core/configs/modules/playerbots.conf.dist"
 New-Item -ItemType Directory -Force -Path "$Out/Extras/SquidPlayerbots", "$Out/Scripts" | Out-Null
 Copy-Item "$Core/modules/mod-playerbots/data/sql" "$Out/Extras/SquidPlayerbots/sql" -Recurse -Force
 Copy-Item "$PSScriptRoot/manage.py", "$PSScriptRoot/squid_playerbots.py" "$Out/Scripts/" -Force
+# The repack launcher in Rust, built from the same Manager revision as the release tools. The Manager uses it as the
+# world supervisor; manage.py stays for older Managers.
+$launcher = if ($Manager) { Join-Path $Manager 'target/release/coa-launcher.exe' } else { '' }
+if ($Manager -and (Test-Path (Join-Path $Manager 'crates/coa-launcher/Cargo.toml'))) {
+    if (-not (Test-Path $launcher)) { throw "The Manager revision has coa-launcher, but $launcher was not built." }
+    Copy-Item $launcher "$Out/Scripts/coa-launcher.exe" -Force
+}
 @{ schema = 1; tag = $SquidTag; commit = $SquidSha } | ConvertTo-Json | Set-Content "$Out/Extras/SquidPlayerbots/release.json" -Encoding utf8NoBOM
 $settingsJson = "$Core/modules/mod-playerbots/conf/playerbots.conf.settings.json"
 if (Test-Path $settingsJson) { Copy-Item $settingsJson "$Out/Core/configs/modules/playerbots.conf.settings.json" -Force }
@@ -44,6 +58,7 @@ Copy-Item "$Core/modules/mod-dungeon-clear/README.md" "$Out/Extras/DungeonClear/
 $external = Get-Content "$PSScriptRoot/../external-modules.json" -Raw | ConvertFrom-Json
 Copy-Item "$PSScriptRoot/../external-modules.json" "$Out/Extras/DungeonClear/sources.json" -Force
 $dungeonSha = $external.modules.'dungeon-clear'.sha
+$pbcSha = $external.modules.'mod-pbc'.sha
 $pipelineSha = & git -C "$PSScriptRoot/.." rev-parse HEAD
 if ($LASTEXITCODE -ne 0) { throw 'Cannot identify the pipeline source for module patches.' }
 # Every module reads configs/modules/<name>.conf. Ship an active copy of each .dist (created only when missing on
@@ -89,10 +104,12 @@ Server binaries (Core\worldserver.exe, Core\authserver.exe) were built from:
   bots  https://github.com/Corfirean/mod-coa-playerbots       commit $BotsSha
   squid https://github.com/Zyth45/mod-playerbots             commit $SquidSha (with the CoA validation patch)
   dungeon-clear https://github.com/Zyth45/mod-dungeon-clear  commit $dungeonSha (with the CoA activation guard)
+  mod-pbc https://github.com/deseven/mod-pbc                 commit $pbcSha (with the CoA database migration)
   patches https://github.com/Corfirean/coa-server-build/tree/$pipelineSha/patches
   scaling https://github.com/Corfirean/mod-coa-content-scaling commit $ScalingSha (with its TBC and WotLK content packs)
 The core keeps its upstream licences (GPL-2.0-or-later for the MaNGOS-derived parts, AGPL-3.0 for AzerothCore-original
-files); the bots module and CoA Server Manager are AGPL-3.0; the Content Scaling module is GPL-2.0. The complete corresponding source is at the links above.
+files); the bots module and CoA Server Manager are AGPL-3.0; the Content Scaling module is GPL-2.0; mod-pbc is distributed
+under the Unlicense. The complete corresponding source is at the links above.
 
 Custom races integration includes contributions from ilusixn and Kalibros / Esteria.
 
