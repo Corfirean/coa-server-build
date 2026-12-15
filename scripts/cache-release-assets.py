@@ -24,10 +24,13 @@ def main():
     parser.add_argument('--repo', required=True)
     parser.add_argument('--version', required=True)
     parser.add_argument('--cache', required=True, type=Path)
+    parser.add_argument('--tag-prefix', default='server-')
     args = parser.parse_args()
     if not re.fullmatch(r'[0-9]+(?:\.[0-9]+)+', args.version):
         raise RuntimeError('An exact numeric server version is required')
-    tag = 'server-' + args.version
+    if args.tag_prefix not in ('server-', 'linux-server-'):
+        raise RuntimeError('Unsupported release tag prefix')
+    tag = args.tag_prefix + args.version
     release = json.loads(subprocess.check_output(
         ['gh', 'api', f'repos/{args.repo}/releases/tags/{tag}'], text=True))
     if release['tag_name'] != tag or release['draft']:

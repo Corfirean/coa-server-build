@@ -28,6 +28,11 @@ on:
         required: false
         type: string
         default: ''
+      channel:
+        description: Target stable channel (stable for Windows, stable-linux for Linux)
+        required: false
+        type: string
+        default: stable
     secrets:
       COA_SIGNING_KEY:
         required: false
@@ -54,6 +59,11 @@ on:
       approval_reason:
         description: Owner decision and acknowledged missing test coverage (required with snapshot)
         required: false
+      channel:
+        description: Target stable channel
+        type: choice
+        options: [stable, stable-linux]
+        default: stable
 permissions:
   contents: write
 concurrency:
@@ -73,6 +83,7 @@ jobs:
       EXPECTED: ${{ inputs.expected_channels_sha }}
       OWNER_APPROVED_SNAPSHOT: ${{ inputs.owner_approved_snapshot }}
       APPROVAL_REASON: ${{ inputs.approval_reason }}
+      PROMOTE_CHANNEL: ${{ inputs.channel || 'stable' }}
     steps:
       - uses: actions/checkout@v7
       - name: Resolve immutable released Manager tools
@@ -99,15 +110,16 @@ jobs:
           cargo build --release --locked -p coa-release --manifest-path _manager/Cargo.toml
           if ($LASTEXITCODE) { throw 'Verification tool build failed.' }
           $cache = Join-Path $state 'candidates'
-          python scripts/cache-release-assets.py --repo $env:GITHUB_REPOSITORY --version $env:VERSION --cache $cache
+          $tagPrefix = if ($env:PROMOTE_CHANNEL -eq 'stable-linux') { 'linux-server-' } else { 'server-' }
+          python scripts/cache-release-assets.py --repo $env:GITHUB_REPOSITORY --version $env:VERSION --cache $cache --tag-prefix $tagPrefix
           if ($LASTEXITCODE) { throw 'Candidate download or cache verification failed.' }
           "PROMOTION_TOOL=$tool" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          "PROMOTION_CANDIDATE=$(Join-Path $cache "server-$env:VERSION")" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "PROMOTION_CANDIDATE=$(Join-Path $cache "$tagPrefix$env:VERSION")" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Verify qualification and atomically switch the signed pointer
         env:
           COA_SIGNING_KEY: ${{ secrets.COA_SIGNING_KEY }}
         run: |
-          $options = @()
+          $options = @('--channel', $env:PROMOTE_CHANNEL)
           if ($env:CHECK_ONLY -eq 'true') { $options += '--check-only' }
           if ($env:OWNER_APPROVED_SNAPSHOT) {
             $options += @('--owner-approved-snapshot', $env:OWNER_APPROVED_SNAPSHOT, '--approval-reason', $env:APPROVAL_REASON)

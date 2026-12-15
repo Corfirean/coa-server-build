@@ -9,9 +9,9 @@ from pathlib import Path
 GATES = {'source', 'build', 'unit', 'auth-startup', 'world-startup',
                         'schema-contract', 'upgrade-stable-1',
                         'upgrade-stable-2', 'manager-update', 'fresh-install'}
+LINUX_GATES = {'build', 'schema-contract', 'binary-version', 'module-config-layout'}
 # Interactive and fault-injection acceptance belongs to local, change-specific
 # preparation. Keep its actual results; a recorded failure still blocks release.
-# Promotion distributes a Windows package, not a Linux package.
 
 
 def api(path, method='GET', body=None):
@@ -24,15 +24,24 @@ def api(path, method='GET', body=None):
 
 
 def validate_report(report, snapshot, version, source_versions=None, source_databases=None,
-                    owner_approved_snapshot=None, upgrade_policy='historical'):
+                    owner_approved_snapshot=None, upgrade_policy='historical', platform='windows-x86_64'):
     if report.get('schema') != 1 or report.get('snapshot') != snapshot or report.get('version') != version:
         raise RuntimeError('Qualification report does not match the candidate')
     if owner_approved_snapshot is not None and owner_approved_snapshot != snapshot:
         raise RuntimeError('Owner approval does not match the candidate snapshot')
-    platforms = ('windows-x86_64',)
     for other_checks in report.get('platforms', {}).values():
         if any(check.get('result') == 'failed' for check in other_checks.values()):
             raise RuntimeError('Cannot promote a failed qualification')
+    if platform == 'linux-x86_64':
+        checks = report.get('platforms', {}).get('linux-x86_64', {})
+        for name in LINUX_GATES:
+            check = checks.get(name, {})
+            if check.get('result') != 'passed' or not re.fullmatch(r'https://github\.com/[^/]+/[^/]+/actions/runs/\d+(?:/.*)?', check.get('evidence', '')):
+                raise RuntimeError(f'Mandatory qualification missing or unsuccessful: linux-x86_64/{name}')
+        return
+    if platform != 'windows-x86_64':
+        raise RuntimeError(f'Unsupported promotion platform: {platform}')
+    platforms = ('windows-x86_64',)
     for platform in platforms:
         checks = report.get('platforms', {}).get(platform, {})
         gates = GATES - ({'upgrade-stable-2'} if upgrade_policy == 'latest-stable' else set())
@@ -60,7 +69,7 @@ def validate_report(report, snapshot, version, source_versions=None, source_data
                         raise RuntimeError(f'Upgrade tested a different signed source: {platform}/{name}')
 
 
-def publish(repo, expected, envelope, approval=None):
+def publish(repo, expected, envelope, approval=None, pointer_file='stable.json'):
     if not re.fullmatch(r'[0-9a-f]{40}', expected):
         raise RuntimeError('An exact previous channels commit is required')
     ref = api(f'repos/{repo}/git/ref/heads/channels')
@@ -69,7 +78,7 @@ def publish(repo, expected, envelope, approval=None):
     previous = api(f'repos/{repo}/git/commits/{expected}')
     blob = api(f'repos/{repo}/git/blobs', 'POST', {
         'encoding': 'base64', 'content': base64.b64encode(envelope).decode()})
-    entries = [{'path': 'stable.json', 'mode': '100644', 'type': 'blob', 'sha': blob['sha']}]
+    entries = [{'path': pointer_file, 'mode': '100644', 'type': 'blob', 'sha': blob['sha']}]
     if approval is not None:
         audit = api(f'repos/{repo}/git/blobs', 'POST', {
             'encoding': 'base64', 'content': base64.b64encode(json.dumps(approval, indent=2).encode()).decode()})
@@ -92,6 +101,7 @@ def main():
     parser.add_argument('--tool', required=True, type=executable_path)
     parser.add_argument('--owner-approved-snapshot')
     parser.add_argument('--approval-reason')
+    parser.add_argument('--channel', choices=('stable', 'stable-linux'), default='stable')
     parser.add_argument('--check-only', action='store_true', help='Verify locally without signing or publishing')
     args = parser.parse_args()
     folder = args.dir.resolve()
@@ -101,10 +111,11 @@ def main():
     metadata.validate(folder)
     manifest = json.loads((folder / 'manifest.json').read_text(encoding='utf-8-sig'))
     lock = json.loads((folder / 'release-lock.json').read_text(encoding='utf-8-sig'))
+    expected_platform = 'linux-x86_64' if args.channel == 'stable-linux' else 'windows-x86_64'
     if manifest['version'] != args.version or not manifest.get('compatibility'):
         raise RuntimeError('Candidate version or compatibility matrix is missing')
-    if manifest['compatibility']['platform'] != 'windows-x86_64':
-        raise RuntimeError('Stable requires a signed Windows package')
+    if manifest['compatibility']['platform'] != expected_platform:
+        raise RuntimeError(f'{args.channel} requires a signed {expected_platform} package')
     if manifest['compatibility']['coreCommit'] != lock['components']['core']['sha']:
         raise RuntimeError('Compatibility matrix differs from the source lock')
     for name in ('bots', 'scaling', 'squid', 'races', 'dungeon-clear', 'mod-pbc'):
@@ -127,19 +138,24 @@ def main():
                     'qualificationSha256': metadata.digest(folder / 'qualification.json')}
     validate_report(report, lock['snapshot'], args.version,
                     manifest['compatibility']['sourceVersions'], manifest['compatibility']['sourceDatabases'],
-                    args.owner_approved_snapshot, lock.get('upgradePolicy', 'historical'))
+                    args.owner_approved_snapshot, lock.get('upgradePolicy', 'historical'), platform=expected_platform)
     subprocess.run([args.tool, 'verify', '--dir', str(folder)], check=True)
-    subprocess.run([args.tool, 'verify-install', '--dir', str(folder)], check=True)
+    if expected_platform == 'windows-x86_64':
+        subprocess.run([args.tool, 'verify-install', '--dir', str(folder)], check=True)
     if args.check_only:
         print('Promotion preflight passed; no channel or release was changed')
         return
-    pointer = folder / 'stable-pointer.json'
-    subprocess.run([args.tool, 'sign-channel', '--channel', 'stable', '--version', args.version,
+    pointer_name = f'{args.channel}.json'
+    pointer = folder / f'{args.channel}-pointer.json'
+    subprocess.run([args.tool, 'sign-channel', '--channel', args.channel, '--version', args.version,
                     '--snapshot', lock['snapshot'], '--out', str(pointer)], check=True)
-    publish(args.repo, args.expected, pointer.read_bytes(), approval)
-    # Keep GitHub's Latest release consistent with the signed Manager channel.
-    subprocess.run(['gh', 'release', 'edit', 'server-' + args.version, '--repo', args.repo,
-                    '--prerelease=false', '--latest'], check=True)
+    publish(args.repo, args.expected, pointer.read_bytes(), approval, pointer_file=pointer_name)
+    tag = ('linux-server-' if args.channel == 'stable-linux' else 'server-') + args.version
+    edit_cmd = ['gh', 'release', 'edit', tag, '--repo', args.repo, '--prerelease=false']
+    if args.channel == 'stable':
+        # Keep GitHub's Latest release consistent with the signed Windows Manager channel.
+        edit_cmd.append('--latest')
+    subprocess.run(edit_cmd, check=True)
 
 
 

@@ -28,6 +28,14 @@ def hashes(folder):
     return result
 
 
+def release_tag(manifest, unsigned=False):
+    version = manifest["version"]
+    platform = manifest.get("compatibility", {}).get("platform")
+    if platform == "linux-x86_64":
+        return ("linux-unsigned-" if unsigned else "linux-server-") + version
+    return ("linux-unsigned-" if unsigned else "server-") + version
+
+
 def publish(folder, repo, tool, unsigned=False):
     manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8-sig"))
     version = manifest["version"]
@@ -39,7 +47,7 @@ def publish(folder, repo, tool, unsigned=False):
         run(tool, "verify", "--dir", str(folder))
         if manifest.get('compatibility', {}).get('platform') == 'windows-x86_64':
             run(tool, "verify-install", "--dir", str(folder))
-    tag = ("linux-unsigned-" if unsigned else "server-") + version
+    tag = release_tag(manifest, unsigned=unsigned)
     # A retry may reuse a draft, but never modify a published release.
     found = subprocess.run(["gh", "release", "view", tag, "--repo", repo,
                             "--json", "isDraft"], capture_output=True, text=True)

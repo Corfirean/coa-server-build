@@ -31,6 +31,13 @@ class PublicationTests(unittest.TestCase):
             (right / 'part').write_bytes(b'original')
             self.assertEqual(module.hashes(left), module.hashes(right))
 
+    def test_release_tag_selects_platform_and_signing(self):
+        win = {"version": "0.261215.7", "compatibility": {"platform": "windows-x86_64"}}
+        lin = {"version": "0.261215.7", "compatibility": {"platform": "linux-x86_64"}}
+        self.assertEqual(module.release_tag(win, unsigned=False), "server-0.261215.7")
+        self.assertEqual(module.release_tag(lin, unsigned=False), "linux-server-0.261215.7")
+        self.assertEqual(module.release_tag(lin, unsigned=True), "linux-unsigned-0.261215.7")
+
 
 if __name__ == '__main__':
     unittest.main()

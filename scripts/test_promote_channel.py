@@ -128,6 +128,24 @@ class AtomicPublicationTests(unittest.TestCase):
             self.assertEqual(api.call_args.args[2], {'sha': 'new-commit', 'force': False})
             self.assertEqual(api.call_args_list[-2].args[2]['parents'], ['a' * 40])
 
+    def test_linux_promotion_validates_linux_gates_and_writes_stable_linux_pointer(self):
+        report = {'schema': 1, 'snapshot': 'candidate', 'version': '0.261215.7', 'platforms': {
+            'linux-x86_64': {name: {'result': 'passed', 'evidence': 'https://github.com/owner/repo/actions/runs/9'}
+                             for name in promote.LINUX_GATES}}}
+        promote.validate_report(report, 'candidate', '0.261215.7', platform='linux-x86_64')
+        bad = dict(report, platforms={'linux-x86_64': dict(report['platforms']['linux-x86_64'])})
+        del bad['platforms']['linux-x86_64']['module-config-layout']
+        with self.assertRaises(RuntimeError):
+            promote.validate_report(bad, 'candidate', '0.261215.7', platform='linux-x86_64')
+
+        responses = [{'object': {'sha': 'a' * 40}}, {'tree': {'sha': 'tree'}},
+                     {'sha': 'blob'}, {'sha': 'new-tree'}, {'sha': 'new-commit'},
+                     {'ref': 'refs/heads/channels'}]
+        with patch.object(promote, 'api', side_effect=responses) as api:
+            promote.publish('owner/repo', 'a' * 40, b'signed', pointer_file='stable-linux.json')
+            tree_call = api.call_args_list[3]
+            self.assertEqual(tree_call.args[2]['tree'][0]['path'], 'stable-linux.json')
+
 
 if __name__ == '__main__':
     unittest.main()

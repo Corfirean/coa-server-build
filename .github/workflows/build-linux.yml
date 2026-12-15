@@ -544,17 +544,20 @@ jobs:
         env:
           RELEASE_VERSION: ${{ inputs.release_version }}
           PLUGIN_HOST: ${{ inputs.plugin_host }}
+          COA_SIGNING_KEY: ${{ secrets.COA_SIGNING_KEY }}
         run: |
           version=$RELEASE_VERSION
           if [ -z "$version" ]; then version="0.$(date +%y%m%d).${{ github.run_number }}"; fi
           [[ "$version" =~ ^0\.[0-9]{6}\.[0-9]+$ ]] || { echo "Invalid release version: $version" >&2; exit 1; }
           echo "VERSION=$version" >> "$GITHUB_ENV"
+          tag_prefix="linux-unsigned-"
+          if [ -n "${COA_SIGNING_KEY:-}" ]; then tag_prefix="linux-server-"; fi
           if [ "$PLUGIN_HOST" = "true" ]; then
             sdk_sha=$(sha256sum _binaries/plugin-sdk.zip | cut -d' ' -f1)
             sdk_size=$(wc -c < _binaries/plugin-sdk.zip)
             host_fp=$(jq -r '.hostFingerprint' _plugin-qualification.json)
             mkdir -p _tree/Core/plugins
-            jq -n --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/linux-unsigned-$version/plugin-sdk.zip" \
+            jq -n --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/${tag_prefix}${version}/plugin-sdk.zip" \
               --arg sha "$sdk_sha" --argjson size "$sdk_size" --arg fp "$host_fp" \
               '{schema: 1, url: $url, sha256: $sha, size: $size, abiFingerprint: $fp}' > _tree/Core/plugins/sdk-source.json
           fi
@@ -604,7 +607,13 @@ jobs:
             jq -e '.anyFaulted == false' _extracted_plugins_check.json >/dev/null
           fi
       - name: Bind actual Linux qualification and release metadata
-        run: python3 scripts/release-metadata.py --dir _out --lock _release-lock/release-lock.json --platform linux-x86_64
+        env:
+          COA_SIGNING_KEY: ${{ secrets.COA_SIGNING_KEY }}
+        run: |
+          python3 scripts/release-metadata.py --dir _out --lock _release-lock/release-lock.json --platform linux-x86_64
+          if [ -n "${COA_SIGNING_KEY:-}" ]; then
+            _manager/target/release/coa-release sign --dir _out
+          fi
       - name: Keep the package as a workflow artifact too
         uses: actions/upload-artifact@v4
         with:
@@ -614,5 +623,11 @@ jobs:
           compression-level: 0
       - name: Publish immutable Linux candidate
         if: inputs.publish_candidate != false
+        env:
+          COA_SIGNING_KEY: ${{ secrets.COA_SIGNING_KEY }}
         run: |
-          python3 scripts/publish-candidate.py --dir _out --repo "$GITHUB_REPOSITORY" --tool _manager/target/release/coa-release --unsigned
+          args=(--dir _out --repo "$GITHUB_REPOSITORY" --tool _manager/target/release/coa-release)
+          if [ -z "${COA_SIGNING_KEY:-}" ]; then
+            args+=(--unsigned)
+          fi
+          python3 scripts/publish-candidate.py "${args[@]}"
