@@ -1,6 +1,6 @@
 {
   "repository": "ilusixn/CustomRacesCoa",
-  "tag": "coa-custom-2.0.6",
+  "tag": "coa-custom-2.0.7",
   "comment": "Custom Races V2: the client and server-data release, and the server sources merged into the core.",
   "server": [
     {

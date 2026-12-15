@@ -3,7 +3,7 @@
   "modules": {
     "squid": {
       "repository": "Zyth45/mod-playerbots",
-      "sha": "aa3103af455e5c59c5dfc3466b696003514121a3",
+      "sha": "f525aad290d77f798ae644c9acae6acb5e5a93b7",
       "patch": "patches/squid-coa-validation.patch",
       "patchSha256": "72c6bf5b10dbf550ee219f14dbf0cdd5a39bfae0d4b14cc229d01a440752d7ea"
     },
@@ -15,7 +15,7 @@
     },
     "mod-pbc": {
       "repository": "deseven/mod-pbc",
-      "sha": "b37a442a4c971480d4a96099f58323e400ba4ac8",
+      "sha": "77d3eca21bf7ef8b6241ca3282a9d5dc940ef14c",
       "patch": "patches/mod-pbc-coa-migration.patch",
       "patchSha256": "8287cb8846080d2c48fbb4f3d8273af4089e13f27264ff76b94e487de15728b8"
     }
