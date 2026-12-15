@@ -231,6 +231,21 @@ class MetadataTests(unittest.TestCase):
         self.assertEqual(report['platforms']['linux-x86_64']['auth-startup']['result'], 'not-run')
         self.assertEqual(report['platforms']['linux-x86_64']['module-config-layout']['result'], 'passed')
 
+    def test_linux_plugin_host_expects_modular_docker_build_step(self):
+        self.lock['upgradeSources'] = []
+        self.lock['pluginHost'] = True
+        self.manifest['compatibility']['platform'] = 'linux-x86_64'
+        (self.folder / 'manifest.json').write_text(json.dumps(self.manifest))
+        lock_path = self.folder / 'input-lock.json'
+        lock_path.write_text(json.dumps(self.lock))
+        seen = {}
+        def steps(repo, run, names):
+            seen.update(names)
+            return {name: {'result': 'passed', 'evidence': 'https://github.com/owner/repo/actions/runs/1'} for name in names}
+        with patch.dict('os.environ', {'GITHUB_REPOSITORY': 'owner/repo', 'GITHUB_RUN_ID': '1'}), patch.object(metadata, 'evidence_steps', side_effect=steps):
+            metadata.collect(self.folder, lock_path, 'linux-x86_64', self.folder, '')
+        self.assertEqual(seen['build'], 'Compile plugin host and SDK in Docker')
+
 
 class SnapshotTests(unittest.TestCase):
     def test_refs_do_not_change_source_identity_but_revision_does(self):

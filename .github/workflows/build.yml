@@ -303,7 +303,7 @@ jobs:
             'playerbots'      { "$($env:SQUID_SHA)-$($lock.components.'dungeon-clear'.sha)" }
             default           { 'unknown' }
           }
-          $cacheSize = if ($env:PLUGIN_ID -eq 'playerbots') { '2500M' } else { '1G' }
+          $cacheSize = if ($env:PLUGIN_ID -eq 'playerbots') { '3200M' } else { '1G' }
           "SCCACHE_DIR=$env:RUNNER_TEMP/sccache" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
           "SCCACHE_CACHE_SIZE=$cacheSize" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
           "SCCACHE_IGNORE_SERVER_IO_ERROR=1" | Out-File $env:GITHUB_ENV -Append -Encoding utf8

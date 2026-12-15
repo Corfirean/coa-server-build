@@ -39,6 +39,14 @@ on:
         type: string
         description: Repository whose `base` release holds the signed base package
         default: Corfirean/coa-server-build
+      plugin_host:
+        type: boolean
+        description: Build modular Linux plugin host core, SDK, and prebuilt official plugins (opt-in)
+        default: false
+      builder_image:
+        type: string
+        description: Optional pinned Linux plugin builder image (ghcr.io/...@sha256:...); empty uses toolchain.json or builds local test image when publish_candidate=false
+        default: ''
       publish_candidate:
         type: boolean
         description: Publish the unsigned package as a linux candidate release (off when a caller only needs the artifact)
@@ -72,6 +80,13 @@ on:
       base_repo:
         description: Repository whose `base` release holds the signed base package
         default: Corfirean/coa-server-build
+      plugin_host:
+        description: Build modular Linux plugin host core, SDK, and prebuilt official plugins (opt-in)
+        type: boolean
+        default: false
+      builder_image:
+        description: Optional pinned Linux plugin builder image (ghcr.io/...@sha256:...); empty uses toolchain.json or builds local test image when publish_candidate=false
+        default: ''
       publish_candidate:
         description: Publish the unsigned package as a linux candidate release
         type: boolean
@@ -95,6 +110,7 @@ jobs:
       SCALING_REF: ${{ inputs.scaling_ref }}
       SQUID_REF: ${{ inputs.squid_ref }}
       MANAGER_REF: ${{ inputs.manager_ref }}
+      PLUGIN_HOST: ${{ inputs.plugin_host || false }}
     outputs:
       core: ${{ steps.lock.outputs.core }}
       bots: ${{ steps.lock.outputs.bots }}
@@ -121,6 +137,11 @@ jobs:
     needs: resolve
     runs-on: ubuntu-latest
     timeout-minutes: 300
+    services:
+      registry:
+        image: registry:2
+        ports:
+          - 5000:5000
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -137,15 +158,23 @@ jobs:
           ref: ${{ needs.resolve.outputs.manager }}
           path: _manager
       - name: Cache release-tool dependencies
-        uses: actions/cache@v6
+        id: release-cache
+        uses: actions/cache/restore@v6
         continue-on-error: true
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             _manager/target
-          key: trusted-release-cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('_manager/Cargo.lock') }}-${{ github.run_id }}
-          restore-keys: trusted-release-cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('_manager/Cargo.lock') }}-
+          key: trusted-release-cargo-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('_manager/Cargo.lock') }}-${{ needs.resolve.outputs.manager }}
+          restore-keys: |
+            trusted-release-cargo-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('_manager/Cargo.lock') }}-
+            trusted-release-cargo-v2-${{ runner.os }}-${{ runner.arch }}-
+      - name: Free disk space on runner for modular Docker builds
+        if: inputs.plugin_host == true
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
       - name: Core sources
         uses: actions/checkout@v7
         with:
@@ -171,23 +200,37 @@ jobs:
           SQUID_REF: ${{ needs.resolve.outputs.squid }}
         run: ./scripts/resolve-squid.sh "$SQUID_REF"
       - name: Fetch unchanged SQUID Playerbots
+        if: inputs.plugin_host != true
         uses: actions/checkout@v7
         with:
           repository: Zyth45/mod-playerbots
           ref: ${{ steps.squid.outputs.squid_sha }}
           path: _core/modules/mod-playerbots
+      - name: Fetch unchanged SQUID Playerbots (revision pin only for plugin host)
+        if: inputs.plugin_host == true
+        uses: actions/checkout@v7
+        with:
+          repository: Zyth45/mod-playerbots
+          ref: ${{ steps.squid.outputs.squid_sha }}
+          path: _squid
       - name: Prepare pinned Dungeon Clear and reviewed validation patches
+        if: inputs.plugin_host != true
         run: python3 -B scripts/prepare-external-modules.py --core _core
+      - name: Prepare pinned mod-pbc (static core module for plugin host)
+        if: inputs.plugin_host == true
+        run: python3 -B scripts/prepare-external-modules.py --core _core --only mod-pbc
       - name: Record the exact commits
         env:
           SQUID_RESOLVED_TAG: ${{ steps.squid.outputs.squid_tag }}
+          RESOLVED_SQUID_SHA: ${{ steps.squid.outputs.squid_sha }}
         run: |
           echo "CORE_SHA=$(git -C _core rev-parse HEAD)" >> "$GITHUB_ENV"
           echo "BOTS_SHA=$(git -C _bots rev-parse HEAD)" >> "$GITHUB_ENV"
           echo "SCALING_SHA=$(git -C _scaling rev-parse HEAD)" >> "$GITHUB_ENV"
-          echo "SQUID_SHA=$(git -C _core/modules/mod-playerbots rev-parse HEAD)" >> "$GITHUB_ENV"
+          echo "SQUID_SHA=$RESOLVED_SQUID_SHA" >> "$GITHUB_ENV"
           echo "SQUID_TAG=$(jq -r .components.squid.ref _release-lock/release-lock.json)" >> "$GITHUB_ENV"
       - name: Place the modules where the core expects them
+        if: inputs.plugin_host != true
         run: |
           dst=_core/modules/mod-coa-playerbots
           mkdir -p "$dst/conf"
@@ -201,19 +244,68 @@ jobs:
             cp -r "_scaling/content-packs/$pack" "_core/modules/$pack"
           done
       - uses: docker/setup-buildx-action@v3
+      - name: Resolve Linux plugin builder image
+        id: builder_img
+        if: inputs.plugin_host == true
+        env:
+          INPUT_IMAGE: ${{ inputs.builder_image }}
+          PUBLISH: ${{ inputs.publish_candidate }}
+        run: |
+          set -euo pipefail
+          image="$INPUT_IMAGE"
+          if [ -z "$image" ] && [ -f _core/tools/plugin-sdk/toolchain.json ]; then
+            repo_img=$(jq -r '.linux.image // empty' _core/tools/plugin-sdk/toolchain.json)
+            digest=$(jq -r '.linux.digest // empty' _core/tools/plugin-sdk/toolchain.json)
+            if [ -n "$repo_img" ] && [ -n "$digest" ]; then
+              image="${repo_img}@${digest}"
+            fi
+          fi
+          if [ -n "$image" ]; then
+            [[ "$image" =~ ^.+@sha256:[0-9a-f]{64}$ ]] || { echo "Pinned builder image digest required: $image" >&2; exit 1; }
+            docker pull "$image"
+            echo "BUILDER_IMAGE=$image" >> "$GITHUB_ENV"
+            echo "needs_local=false" >> "$GITHUB_OUTPUT"
+          else
+            if [ "$PUBLISH" = "true" ]; then
+              echo "Publishing a modular Linux release requires a pinned ghcr.io/...@sha256:... builder image in toolchain.json" >&2
+              exit 1
+            fi
+            echo "needs_local=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build local test plugin builder image (unpublished test only)
+        if: inputs.plugin_host == true && steps.builder_img.outputs.needs_local == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: docker
+          file: docker/Dockerfile.plugin-builder
+          push: true
+          tags: localhost:5000/coa-plugin-builder:ci
+          cache-from: type=gha,scope=coa-plugin-builder
+          cache-to: type=gha,scope=coa-plugin-builder,mode=max,ignore-error=true
+      - name: Record local test builder image digest
+        if: inputs.plugin_host == true && steps.builder_img.outputs.needs_local == 'true'
+        run: |
+          docker pull localhost:5000/coa-plugin-builder:ci
+          image=$(docker image inspect --format '{{index .RepoDigests 0}}' localhost:5000/coa-plugin-builder:ci)
+          echo "Local test builder image: $image"
+          echo "BUILDER_IMAGE=$image" >> "$GITHUB_ENV"
       - name: Restore compiler cache
         id: compiler-cache
         uses: actions/cache/restore@v6
         continue-on-error: true
         with:
           path: .ccache
-          key: trusted-linux-v2-${{ runner.arch }}-clang-ubuntu26-${{ hashFiles('docker/Dockerfile.linux') }}-${{ github.run_id }}
-          restore-keys: trusted-linux-v2-${{ runner.arch }}-clang-ubuntu26-${{ hashFiles('docker/Dockerfile.linux') }}-
+          key: trusted-linux-v3-${{ runner.arch }}-clang-ubuntu26-${{ inputs.plugin_host && 'plugin-host' || 'mono' }}-${{ hashFiles('docker/Dockerfile.plugin-builder', 'docker/Dockerfile.linux') }}-${{ needs.resolve.outputs.core }}
+          restore-keys: |
+            trusted-linux-v3-${{ runner.arch }}-clang-ubuntu26-${{ inputs.plugin_host && 'plugin-host' || 'mono' }}-${{ hashFiles('docker/Dockerfile.plugin-builder', 'docker/Dockerfile.linux') }}-
+            trusted-linux-v3-${{ runner.arch }}-clang-ubuntu26-${{ inputs.plugin_host && 'plugin-host' || 'mono' }}-
       - name: Seed compiler cache
+        if: inputs.plugin_host != true
         run: |
           mkdir -p .ccache
           cp -a .ccache _core/.ccache
       - name: Compile in Docker
+        if: inputs.plugin_host != true
         uses: docker/build-push-action@v6
         with:
           context: _core
@@ -223,9 +315,25 @@ jobs:
           cache-from: type=gha,scope=trusted-linux26-${{ runner.arch }}
           cache-to: type=gha,scope=trusted-linux26-${{ runner.arch }},mode=max,ignore-error=true
       - name: Preserve compiler cache
+        if: inputs.plugin_host != true
         run: |
           cp -a _binaries/ccache/. .ccache/
           cat _binaries/cache-statistics.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Compile plugin host and SDK in Docker
+        if: inputs.plugin_host == true
+        run: |
+          set -euo pipefail
+          mkdir -p .ccache _host_build _host_out _binaries
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -e CCACHE_DIR="$PWD/.ccache" -e CCACHE_MAXSIZE=2G -e CCACHE_BASEDIR="$PWD/_core" -e CCACHE_COMPILERCHECK=content \
+            -e JOBS="$(nproc)" \
+            -v "$PWD:$PWD" -w "$PWD" "$BUILDER_IMAGE" \
+            sh scripts/build-linux-plugin-host.sh _core "$PWD/_host_build" _host_out "$BUILDER_IMAGE"
+          cp _host_out/core/worldserver _host_out/core/authserver _host_out/pair.json _binaries/
+          out_zip="$PWD/_binaries/plugin-sdk.zip"
+          (cd _host_out/sdk && zip -qr "$out_zip" .)
+          chmod +x _binaries/worldserver _binaries/authserver
+          rm -rf _host_build
       - name: Save compiler cache before database qualification
         if: steps.compiler-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
@@ -238,6 +346,137 @@ jobs:
           file _binaries/worldserver _binaries/authserver
           docker run --rm -v "$PWD/_binaries:/b:ro" ubuntu:26.04 sh -c \
             'apt-get update -qq && apt-get install -y -qq --no-install-recommends libmysqlclient24 libicu78 libncurses6 libreadline8t64 >/dev/null && /b/worldserver --version && /b/authserver --version'
+      - name: Build coa-release
+        run: cargo build --release -p coa-release --manifest-path _manager/Cargo.toml
+      - name: Save release-tool cache
+        if: steps.release-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        continue-on-error: true
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            _manager/target
+          key: trusted-release-cargo-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('_manager/Cargo.lock') }}-${{ needs.resolve.outputs.manager }}
+      - name: Build and qualify official Linux plugins
+        id: qualify_plugins
+        if: inputs.plugin_host == true
+        run: |
+          set -euo pipefail
+          mkdir -p _sdk_tree/Core _prebuilt _plugin_staging
+          cp _binaries/worldserver _binaries/authserver _binaries/plugin-sdk.zip _sdk_tree/Core/
+          chmod +x _sdk_tree/Core/worldserver _sdk_tree/Core/authserver
+
+          dc_repo=$(jq -r '.components["dungeon-clear"].repository' _release-lock/release-lock.json)
+          dc_sha=$(jq -r '.components["dungeon-clear"].sha' _release-lock/release-lock.json)
+          [ -n "$dc_repo" ] && [ -n "$dc_sha" ] && [ "$dc_sha" != "null" ]
+          git init -q _dungeon_clear
+          git -C _dungeon_clear remote add origin "https://github.com/$dc_repo.git"
+          git -C _dungeon_clear fetch -q --depth=1 origin "$dc_sha"
+          git -C _dungeon_clear checkout -q --detach FETCH_HEAD
+
+          tool="$PWD/_manager/target/release/coa-release"
+          sdk_tree="$PWD/_sdk_tree"
+          prebuilt="$PWD/_prebuilt"
+          staging="$PWD/_plugin_staging"
+
+          "$tool" qualify-plugins --tree "$sdk_tree" --only content-scaling --scaling "$PWD/_scaling" --staging "$staging" --out-dir "$prebuilt" --report "$prebuilt/qualification-content-scaling.json"
+          "$tool" qualify-plugins --tree "$sdk_tree" --only companions --bots "$PWD/_bots" --staging "$staging" --out-dir "$prebuilt" --report "$prebuilt/qualification-companions.json"
+
+          squid_sha_effective="$SQUID_SHA"
+          squid_tag_effective="$SQUID_TAG"
+          squid_fallback="false"
+          if ! "$tool" qualify-plugins --tree "$sdk_tree" --only playerbots --squid "$PWD/_squid" --dungeon-clear "$PWD/_dungeon_clear" --staging "$staging" --out-dir "$prebuilt" --report "$prebuilt/qualification-playerbots.json"; then
+            echo "::warning::SQUID $SQUID_TAG ($SQUID_SHA) failed Linux plugin SDK qualification; checking last stable SQUID fallback."
+            fallback_json=$(python3 -I scripts/squid-fallback.py resolve --lock _release-lock/release-lock.json)
+            available=$(jq -r '.available' <<<"$fallback_json")
+            [ "$available" = "true" ] || { echo "No distinct stable SQUID fallback exists." >&2; exit 1; }
+            fb_sha=$(jq -r '.fallbackSha' <<<"$fallback_json")
+            fb_ref=$(jq -r '.fallbackRef' <<<"$fallback_json")
+            fb_tag=$(jq -r '.sourceTag' <<<"$fallback_json")
+            git init -q _squid_fallback
+            git -C _squid_fallback remote add origin "https://github.com/Zyth45/mod-playerbots.git"
+            git -C _squid_fallback fetch -q --depth=1 origin "$fb_sha"
+            git -C _squid_fallback checkout -q --detach FETCH_HEAD
+            "$tool" qualify-plugins --tree "$sdk_tree" --only playerbots --squid "$PWD/_squid_fallback" --dungeon-clear "$PWD/_dungeon_clear" --staging "$staging" --out-dir "$prebuilt" --report "$prebuilt/qualification-playerbots.json"
+            python3 -I scripts/squid-fallback.py apply --lock _release-lock/release-lock.json --sha "$fb_sha" --ref "$fb_ref" --failed-sha "$SQUID_SHA" --failed-ref "$SQUID_TAG" --source-tag "$fb_tag"
+            squid_sha_effective="$fb_sha"
+            squid_tag_effective="$fb_ref"
+            squid_fallback="true"
+            echo "$fallback_json" > _prebuilt/squid-fallback.json
+          fi
+
+          jq -s '{
+            schema: 1,
+            result: "passed",
+            hostFingerprint: .[0].hostFingerprint,
+            compiler: .[0].compiler,
+            plugins: (.[0].plugins + .[1].plugins + .[2].plugins)
+          }' "$prebuilt/qualification-companions.json" "$prebuilt/qualification-content-scaling.json" "$prebuilt/qualification-playerbots.json" > _plugin-qualification.json
+          if [ "$squid_fallback" = "true" ]; then
+            jq --slurpfile fb _prebuilt/squid-fallback.json '. + {squidFallback: $fb[0]}' _plugin-qualification.json > _plugin-qualification.json.tmp
+            mv _plugin-qualification.json.tmp _plugin-qualification.json
+          fi
+
+          check_runtime_set() {
+            set_name="$1"; shift
+            dir="$PWD/_rt_check_$set_name"
+            rm -rf "$dir" && mkdir -p "$dir"
+            : > "$dir/plugins.lock"
+            for id in "$@"; do
+              cp "$prebuilt/$id/$id.so" "$dir/$id.so"
+              printf '%s|%s.so|%s|1||\n' "$id" "$id" "$(sha256sum "$dir/$id.so" | cut -d' ' -f1)" >> "$dir/plugins.lock"
+            done
+            docker run --rm -v "$PWD/_binaries/worldserver:/w:ro" -v "$dir:/plugins:ro" ubuntu:26.04 sh -c \
+              'apt-get update -qq >/dev/null && apt-get install -y -qq --no-install-recommends libmysqlclient24 libicu78 libncurses6 libreadline8t64 >/dev/null && /w --plugins-check /plugins' \
+              > "$PWD/plugins-rt-$set_name.json"
+            cat "$PWD/plugins-rt-$set_name.json"
+            jq -e '.anyFaulted == false' "$PWD/plugins-rt-$set_name.json" >/dev/null
+            for id in "$@"; do
+              jq -e --arg id "$id" '.plugins[] | select(.id == $id) | select(.reason | startswith("loaded (check only)"))' \
+                "$PWD/plugins-rt-$set_name.json" >/dev/null
+            done
+          }
+          check_runtime_set companions companions content-scaling
+          check_runtime_set playerbots playerbots content-scaling
+
+          echo "SQUID_SHA=$squid_sha_effective" >> "$GITHUB_ENV"
+          echo "SQUID_TAG=$squid_tag_effective" >> "$GITHUB_ENV"
+          echo "squid_fallback=$squid_fallback" >> "$GITHUB_OUTPUT"
+          rm -rf _plugin_staging _sdk_tree _rt_check_*
+      - name: Update frozen source lock after SQUID fallback (Linux)
+        if: inputs.plugin_host == true && steps.qualify_plugins.outputs.squid_fallback == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-lock-linux
+          overwrite: true
+          path: _release-lock/release-lock.json
+          if-no-files-found: error
+      - name: Preserve Linux plugin qualification report
+        if: always() && inputs.plugin_host == true
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-plugin-qualification
+          path: |
+            _plugin-qualification.json
+            plugins-rt-*.json
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Checkout effective SQUID and Dungeon Clear for Linux SQL packaging
+        if: inputs.plugin_host == true
+        run: |
+          set -euo pipefail
+          rm -rf _core/modules/mod-playerbots
+          git init -q _core/modules/mod-playerbots
+          git -C _core/modules/mod-playerbots remote add origin "https://github.com/Zyth45/mod-playerbots.git"
+          git -C _core/modules/mod-playerbots fetch -q --depth=1 origin "$SQUID_SHA"
+          git -C _core/modules/mod-playerbots checkout -q --detach FETCH_HEAD
+          python3 -B scripts/prepare-external-modules.py --core _core --only dungeon-clear,mod-pbc
+          mkdir -p _core/modules/mod-coa-content-scaling
+          tar -C _scaling --exclude=.git --exclude=artifacts --exclude=tools -cf - . | tar -C _core/modules/mod-coa-content-scaling -xf -
+          for pack in mod-coa-tbc-content mod-coa-wotlk-content; do
+            cp -r "_scaling/content-packs/$pack" "_core/modules/$pack"
+          done
       - name: Read the SQL and the package files with Windows line endings
         # The migration checksums in the signed base are those of files checked out on Windows (CRLF). The compile above
         # used the untouched LF checkout; from here on only SQL and package files are read.
@@ -249,10 +488,16 @@ jobs:
           for pack in mod-coa-tbc-content mod-coa-wotlk-content; do
             cp -r "_scaling/content-packs/$pack" "_core/modules/$pack"
           done
-      - name: Build coa-release
-        run: cargo build --release -p coa-release --manifest-path _manager/Cargo.toml
       - name: Assemble the release tree
         run: ./scripts/assemble-tree.sh --binaries _binaries --core _core --bots _bots --out _tree --manager _manager --core-sha "$CORE_SHA" --bots-sha "$BOTS_SHA" --scaling-sha "$SCALING_SHA" --squid-sha "$SQUID_SHA" --squid-tag "$SQUID_TAG"
+      - name: Embed recommended and prebuilt plugins into the Linux release tree
+        if: inputs.plugin_host == true
+        run: |
+          mkdir -p _tree/Core/plugins _tree/Core/prebuilt-plugins
+          python3 -I scripts/preview-recommended.py _release-lock/release-lock.json _tree/Core/plugins/recommended.json
+          for pluginId in companions content-scaling playerbots; do
+            cp -r "_prebuilt/$pluginId" _tree/Core/prebuilt-plugins/
+          done
       - name: Restore frozen navigation data
         run: python3 scripts/restore-navigation.py --lock _release-lock/release-lock.json --tree _tree --download _navigation-download
       - name: Fetch the signed base package for database acceptance
@@ -275,21 +520,41 @@ jobs:
       - name: Pack (every file, there is no Linux base package yet)
         env:
           RELEASE_VERSION: ${{ inputs.release_version }}
+          PLUGIN_HOST: ${{ inputs.plugin_host }}
         run: |
           version=$RELEASE_VERSION
           if [ -z "$version" ]; then version="0.$(date +%y%m%d).${{ github.run_number }}"; fi
           [[ "$version" =~ ^0\.[0-9]{6}\.[0-9]+$ ]] || { echo "Invalid release version: $version" >&2; exit 1; }
           echo "VERSION=$version" >> "$GITHUB_ENV"
+          if [ "$PLUGIN_HOST" = "true" ]; then
+            sdk_sha=$(sha256sum _binaries/plugin-sdk.zip | cut -d' ' -f1)
+            sdk_size=$(wc -c < _binaries/plugin-sdk.zip)
+            host_fp=$(jq -r '.hostFingerprint' _plugin-qualification.json)
+            mkdir -p _tree/Core/plugins
+            jq -n --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/linux-unsigned-$version/plugin-sdk.zip" \
+              --arg sha "$sdk_sha" --argjson size "$sdk_size" --arg fp "$host_fp" \
+              '{schema: 1, url: $url, sha256: $sha, size: $size, abiFingerprint: $fp}' > _tree/Core/plugins/sdk-source.json
+          fi
           echo '{"schema":1,"kind":"base","version":"0.0.0","core":{"commit":null},"builtAt":"none","minManagerVersion":"0.1.0","files":[]}' > base-manifest.json
           _manager/target/release/coa-release pack-update --tree _tree --base-manifest base-manifest.json --core _core --bots _bots --out _out \
             --version "$version" --core-commit "$CORE_SHA" --bots-commit "$BOTS_SHA" --repairs database-repairs
           # Same minimum as the Windows release job.
           jq '.minManagerVersion = "0.6.15"' _out/manifest.json > _out/manifest.json.new && mv _out/manifest.json.new _out/manifest.json
       - name: Bind compatibility to the frozen snapshot and signed upgrade sources
+        env:
+          PLUGIN_HOST: ${{ inputs.plugin_host }}
         run: |
           python3 scripts/upgrade-sources.py --lock _release-lock/release-lock.json --download _upgrade-sources
-          python3 scripts/release-compatibility.py --dir _out --lock _release-lock/release-lock.json --sources _upgrade-sources --schema-base _schema-base --platform linux-x86_64 --tool _manager/target/release/coa-release
+          args=(--dir _out --lock _release-lock/release-lock.json --sources _upgrade-sources --schema-base _schema-base --platform linux-x86_64 --tool _manager/target/release/coa-release)
+          if [ "$PLUGIN_HOST" = "true" ]; then
+            args+=(--plugin-host)
+            cp _binaries/plugin-sdk.zip _out/plugin-sdk.zip
+            cp _tree/Core/plugins/recommended.json _out/recommended.json
+          fi
+          python3 scripts/release-compatibility.py "${args[@]}"
       - name: Smoke test the final archive, configuration is read from the package layout
+        env:
+          PLUGIN_HOST: ${{ inputs.plugin_host }}
         run: |
           # Extract exactly what will be published, then start the server from it.
           mkdir _extracted
@@ -297,6 +562,24 @@ jobs:
           test -s _extracted/Database/baseline/world.sql.zst
           test -s _extracted/Scripts/database-schema.json
           ./scripts/smoke-test-linux.sh _extracted
+          if [ "$PLUGIN_HOST" = "true" ]; then
+            test -s _extracted/Core/plugins/recommended.json
+            test -s _extracted/Core/plugins/sdk-source.json
+            for id in companions content-scaling playerbots; do
+              test -s "_extracted/Core/prebuilt-plugins/$id/$id.so"
+              test -s "_extracted/Core/prebuilt-plugins/$id/plugin.json"
+            done
+            mkdir -p _rt_extracted
+            cp _extracted/Core/prebuilt-plugins/companions/companions.so _rt_extracted/
+            cp _extracted/Core/prebuilt-plugins/content-scaling/content-scaling.so _rt_extracted/
+            printf 'companions|companions.so|%s|1||\ncontent-scaling|content-scaling.so|%s|1||\n' \
+              "$(sha256sum _rt_extracted/companions.so | cut -d' ' -f1)" \
+              "$(sha256sum _rt_extracted/content-scaling.so | cut -d' ' -f1)" > _rt_extracted/plugins.lock
+            docker run --rm -v "$PWD/_extracted/Core/worldserver:/w:ro" -v "$PWD/_rt_extracted:/plugins:ro" ubuntu:26.04 sh -c \
+              'apt-get update -qq >/dev/null && apt-get install -y -qq --no-install-recommends libmysqlclient24 libicu78 libncurses6 libreadline8t64 >/dev/null && /w --plugins-check /plugins' \
+              | tee _extracted_plugins_check.json
+            jq -e '.anyFaulted == false' _extracted_plugins_check.json >/dev/null
+          fi
       - name: Bind actual Linux qualification and release metadata
         run: python3 scripts/release-metadata.py --dir _out --lock _release-lock/release-lock.json --platform linux-x86_64
       - name: Keep the package as a workflow artifact too

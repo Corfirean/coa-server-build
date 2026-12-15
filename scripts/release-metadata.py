@@ -103,7 +103,7 @@ def collect(folder, lock_path, platform, reports, binary_run):
                                 migrations=report['migrations'], checks=report['checks'])
     else:
         checks.update(evidence_steps(repo, run_id, {
-            'build': 'Compile in Docker',
+            'build': 'Compile plugin host and SDK in Docker' if lock.get('pluginHost') else 'Compile in Docker',
             'schema-contract': 'Apply release SQL on an isolated database and capture the expected schema',
             'binary-version': 'Smoke test the binaries (in a clean Ubuntu 26.04 with only the runtime libraries)',
             'module-config-layout': 'Smoke test the final archive, configuration is read from the package layout'}))
