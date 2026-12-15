@@ -57,8 +57,8 @@ on:
         default: master
       plugin_host:
         type: boolean
-        description: Build modular plugin host core and export CoA Plugin SDK (opt-in)
-        default: false
+        description: Build modular plugin host core and export CoA Plugin SDK
+        default: true
     secrets:
       COA_SIGNING_KEY:
         required: false
@@ -112,8 +112,8 @@ on:
         default: master
       plugin_host:
         type: boolean
-        description: Build modular plugin host core and export CoA Plugin SDK (opt-in)
-        default: false
+        description: Build modular plugin host core and export CoA Plugin SDK
+        default: true
 
 concurrency:
   group: build

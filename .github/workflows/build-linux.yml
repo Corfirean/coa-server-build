@@ -45,8 +45,8 @@ on:
         default: Corfirean/coa-server-build
       plugin_host:
         type: boolean
-        description: Build modular Linux plugin host core, SDK, and prebuilt official plugins (opt-in)
-        default: false
+        description: Build modular Linux plugin host core, SDK, and prebuilt official plugins
+        default: true
       builder_image:
         type: string
         description: Optional pinned Linux plugin builder image (ghcr.io/...@sha256:...); empty uses toolchain.json or builds local test image when publish_candidate=false
@@ -88,9 +88,9 @@ on:
         description: Repository whose `base` release holds the signed base package
         default: Corfirean/coa-server-build
       plugin_host:
-        description: Build modular Linux plugin host core, SDK, and prebuilt official plugins (opt-in)
+        description: Build modular Linux plugin host core, SDK, and prebuilt official plugins
         type: boolean
-        default: false
+        default: true
       builder_image:
         description: Optional pinned Linux plugin builder image (ghcr.io/...@sha256:...); empty uses toolchain.json or builds local test image when publish_candidate=false
         default: ''
