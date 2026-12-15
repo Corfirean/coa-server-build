@@ -374,30 +374,40 @@ jobs:
         if: inputs.plugin_host == true
         run: |
           set -euo pipefail
-          mkdir -p _sdk_tree/Core _prebuilt _plugin_staging
+          mkdir -p _sdk_tree/Core _prebuilt _plugin_staging _plugin_src
           cp _binaries/worldserver _binaries/authserver _binaries/plugin-sdk.zip _sdk_tree/Core/
           chmod +x _sdk_tree/Core/worldserver _sdk_tree/Core/authserver
+
+          scaling_src="$PWD/_plugin_src/mod-coa-content-scaling/$SCALING_SHA"
+          bots_src="$PWD/_plugin_src/mod-coa-playerbots/$BOTS_SHA"
+          squid_src="$PWD/_plugin_src/mod-playerbots/$SQUID_SHA"
+          mkdir -p "$(dirname "$scaling_src")" "$(dirname "$bots_src")" "$(dirname "$squid_src")"
+          cp -a "$PWD/_scaling" "$scaling_src"
+          cp -a "$PWD/_bots" "$bots_src"
+          cp -a "$PWD/_squid" "$squid_src"
 
           dc_repo=$(jq -r '.components["dungeon-clear"].repository' _release-lock/release-lock.json)
           dc_sha=$(jq -r '.components["dungeon-clear"].sha' _release-lock/release-lock.json)
           [ -n "$dc_repo" ] && [ -n "$dc_sha" ] && [ "$dc_sha" != "null" ]
-          git init -q _dungeon_clear
-          git -C _dungeon_clear remote add origin "https://github.com/$dc_repo.git"
-          git -C _dungeon_clear fetch -q --depth=1 origin "$dc_sha"
-          git -C _dungeon_clear checkout -q --detach FETCH_HEAD
+          dc_src="$PWD/_plugin_src/mod-dungeon-clear/$dc_sha"
+          mkdir -p "$dc_src"
+          git init -q "$dc_src"
+          git -C "$dc_src" remote add origin "https://github.com/$dc_repo.git"
+          git -C "$dc_src" fetch -q --depth=1 origin "$dc_sha"
+          git -C "$dc_src" checkout -q --detach FETCH_HEAD
 
           tool="$PWD/_manager/target/release/coa-release"
           sdk_tree="$PWD/_sdk_tree"
           prebuilt="$PWD/_prebuilt"
           staging="$PWD/_plugin_staging"
 
-          "$tool" qualify-plugins --tree "$sdk_tree" --only content-scaling --scaling "$PWD/_scaling" --staging "$staging" --out-dir "$prebuilt" --report "$prebuilt/qualification-content-scaling.json"
-          "$tool" qualify-plugins --tree "$sdk_tree" --only companions --bots "$PWD/_bots" --staging "$staging" --out-dir "$prebuilt" --report "$prebuilt/qualification-companions.json"
+          "$tool" qualify-plugins --tree "$sdk_tree" --only content-scaling --scaling "$scaling_src" --staging "$staging" --out-dir "$prebuilt" --report "$prebuilt/qualification-content-scaling.json"
+          "$tool" qualify-plugins --tree "$sdk_tree" --only companions --bots "$bots_src" --staging "$staging" --out-dir "$prebuilt" --report "$prebuilt/qualification-companions.json"
 
           squid_sha_effective="$SQUID_SHA"
           squid_tag_effective="$SQUID_TAG"
           squid_fallback="false"
-          if ! "$tool" qualify-plugins --tree "$sdk_tree" --only playerbots --squid "$PWD/_squid" --dungeon-clear "$PWD/_dungeon_clear" --staging "$staging" --out-dir "$prebuilt" --report "$prebuilt/qualification-playerbots.json"; then
+          if ! "$tool" qualify-plugins --tree "$sdk_tree" --only playerbots --squid "$squid_src" --dungeon-clear "$dc_src" --staging "$staging" --out-dir "$prebuilt" --report "$prebuilt/qualification-playerbots.json"; then
             echo "::warning::SQUID $SQUID_TAG ($SQUID_SHA) failed Linux plugin SDK qualification; checking last stable SQUID fallback."
             fallback_json=$(python3 -I scripts/squid-fallback.py resolve --lock _release-lock/release-lock.json)
             available=$(jq -r '.available' <<<"$fallback_json")
@@ -405,11 +415,13 @@ jobs:
             fb_sha=$(jq -r '.fallbackSha' <<<"$fallback_json")
             fb_ref=$(jq -r '.fallbackRef' <<<"$fallback_json")
             fb_tag=$(jq -r '.sourceTag' <<<"$fallback_json")
-            git init -q _squid_fallback
-            git -C _squid_fallback remote add origin "https://github.com/Zyth45/mod-playerbots.git"
-            git -C _squid_fallback fetch -q --depth=1 origin "$fb_sha"
-            git -C _squid_fallback checkout -q --detach FETCH_HEAD
-            "$tool" qualify-plugins --tree "$sdk_tree" --only playerbots --squid "$PWD/_squid_fallback" --dungeon-clear "$PWD/_dungeon_clear" --staging "$staging" --out-dir "$prebuilt" --report "$prebuilt/qualification-playerbots.json"
+            squid_fb_src="$PWD/_plugin_src/mod-playerbots/$fb_sha"
+            mkdir -p "$squid_fb_src"
+            git init -q "$squid_fb_src"
+            git -C "$squid_fb_src" remote add origin "https://github.com/Zyth45/mod-playerbots.git"
+            git -C "$squid_fb_src" fetch -q --depth=1 origin "$fb_sha"
+            git -C "$squid_fb_src" checkout -q --detach FETCH_HEAD
+            "$tool" qualify-plugins --tree "$sdk_tree" --only playerbots --squid "$squid_fb_src" --dungeon-clear "$dc_src" --staging "$staging" --out-dir "$prebuilt" --report "$prebuilt/qualification-playerbots.json"
             python3 -I scripts/squid-fallback.py apply --lock _release-lock/release-lock.json --sha "$fb_sha" --ref "$fb_ref" --failed-sha "$SQUID_SHA" --failed-ref "$SQUID_TAG" --source-tag "$fb_tag"
             squid_sha_effective="$fb_sha"
             squid_tag_effective="$fb_ref"
@@ -454,7 +466,7 @@ jobs:
           echo "SQUID_SHA=$squid_sha_effective" >> "$GITHUB_ENV"
           echo "SQUID_TAG=$squid_tag_effective" >> "$GITHUB_ENV"
           echo "squid_fallback=$squid_fallback" >> "$GITHUB_OUTPUT"
-          rm -rf _plugin_staging _sdk_tree _rt_check_*
+          rm -rf _plugin_staging _plugin_src _sdk_tree _rt_check_*
       - name: Update frozen source lock after SQUID fallback (Linux)
         if: inputs.plugin_host == true && steps.qualify_plugins.outputs.squid_fallback == 'true'
         uses: actions/upload-artifact@v4
