@@ -8,6 +8,14 @@ Published releases and previews. Pre-release entries do not change the stable up
 
 Dates follow GitHub publication (UTC); legacy records retain their archived dates. Newest releases first.
 
+## 0.261216.158 (Pre-release) — 2026-12-16
+
+- Modules Preview plugin host runs on Linux.
+- Updated SQUID Playerbots to 3.5.0.
+- Updated the reviewed CoA upstream snapshot.
+
+[Release](https://github.com/Corfirean/coa-server-build/releases/tag/server-0.261216.158) · [Source changes](https://github.com/Corfirean/coa-server-build/compare/server-0.261209.141...server-0.261216.158)
+
 ## 0.261209.141 — 2026-12-09
 
 - The .ahbot GM commands work again when SQUID Playerbots is off.
