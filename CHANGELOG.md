@@ -8,7 +8,7 @@ Published releases and previews. Pre-release entries do not change the stable up
 
 Dates follow GitHub publication (UTC); legacy records retain their archived dates. Newest releases first.
 
-## 0.261216.158 (Pre-release) — 2026-12-16
+## 0.261216.158 — 2026-12-16
 
 - Modules Preview plugin host runs on Linux.
 - Updated SQUID Playerbots to 3.5.0.
