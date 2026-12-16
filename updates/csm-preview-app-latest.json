@@ -1,11 +1,15 @@
 {
-  "version": "0.9.20",
-  "notes": "CSM Modules Preview 0.9.20",
-  "pub_date": "2026-12-08T04:33:53Z",
+  "version": "1.0.1",
+  "notes": "CoA Server Manager v1.0.1",
+  "pub_date": "2026-12-16T06:00:28Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUaStqd3RUTXJkV0dpTUtWeTdJN3hZT0crdXNRYUVLQXorYzdDNVltdlNYMDhPSytsQUQzM2VNakxDcU5DMkxGazJiWlFjWjNLazBMS1BUS3p4aytkSXlrY3ROeVJxMEFBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzAzOTg3CWZpbGU6Q1NNIE1vZHVsZXMgUHJldmlld18wLjkuMjBfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuOS4yMAphZjRWUkwrZS96Y3k1eTQ5TllSNHUwc29tZUJUbDBVSUhncXFZR2F1TE5Dc3FycmFpNXBSOHV4UXFpVzZTdTAzaGdZS1JWT3c5eGNNVER5YlJWK1pBQT09Cg==",
-      "url": "https://github.com/Corfirean/coa-server-manager/releases/download/preview-v0.9.20/CSM.Modules.Preview_0.9.20_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUaStqd3RUTXJkV04wSS80S2ZHRUpsQUJURHRiSVlyd2JGQW14VEpPdjQ3cnM1NlFjcXdKcTlDMlI1U0ZUWWFCYWNPZHloT0J5UGg1cXJNZVJjKyt6b1llc2pIWjIvNWdJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NDAwNTcwCWZpbGU6Q29BIFNlcnZlciBNYW5hZ2VyXzEuMC4xX3g2NC1zZXR1cC5leGUJdmVyc2lvbjoxLjAuMQp6OHFuUzN6cGV1ZWNFb2xCejFxcWFpTTViQWtXK0J2UjNib2FiUHc2eHBoNS91VVY4eWdzSWNRQUU0eWNXRnZtQzQ1VE9lY0hwSnRRM1d3RjlTdnZDUT09Cg==",
+      "url": "https://github.com/Corfirean/coa-server-manager/releases/download/v1.0.1/CoA.Server.Manager_1.0.1_x64-setup.exe"
+    },
+    "linux-x86_64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUaStqd3RUTXJkV012eGw0VmtjWW5NMmJ3bWxYZ29hbGhCVU5lUjlPY2U0THNncEZQZlNuMFM3S3FnNEdYY09meTJMS0p2UHdWa3EvNkdNTHZZM0FnVThsbDk0aldLMHdZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3Mzk5NjgxCWZpbGU6Q29BIFNlcnZlciBNYW5hZ2VyXzEuMC4xX2FtZDY0LkFwcEltYWdlCXZlcnNpb246MS4wLjEKUkk4NFZCbWtRZUc5ZURkUUtnK2VpUHQrSkdyRFhIM1ZhdUFzU2dTMnRlcVVFV1ZOejR0UlQ3ZnFoZ0lxWkltNS9ZY2ZuQnRGa0Z1Nm1CanZmOHU0Q1E9PQo=",
+      "url": "https://github.com/Corfirean/coa-server-manager/releases/download/v1.0.1/CoA.Server.Manager_1.0.1_amd64.AppImage"
     }
   }
 }
