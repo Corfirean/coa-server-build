@@ -1,15 +1,15 @@
 {
-  "version": "1.0.2",
-  "notes": "CoA Server Manager v1.0.2",
-  "pub_date": "2026-12-18T01:48:03Z",
+  "version": "1.0.3",
+  "notes": "CoA Server Manager v1.0.3",
+  "pub_date": "2026-12-18T12:38:10Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUaStqd3RUTXJkV0NjQS9PK0xMN3RkQUNuNkRNNEliZFNjQVRmWDdpeW1ISHVWWVNjYUNHTUFHbnNodEV0RDNERnJlWG1wbmRVVWpQR1BaVkttR0NYYXM3eGVNbnpCc2dBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NTU4MTgwCWZpbGU6Q29BIFNlcnZlciBNYW5hZ2VyXzEuMC4yX3g2NC1zZXR1cC5leGUJdmVyc2lvbjoxLjAuMgpmcUxMQlM4eEZRcm9raWdxOGdieDR1anU0OGJJY1liWDJjZXdneXZjcUJaVmJsTE9DYTZEV3V1dmtQQ1FyQjFYU3R4anFJTkJENXZlbTNOaHZuTW1Edz09Cg==",
-      "url": "https://github.com/Corfirean/coa-server-manager/releases/download/v1.0.2/CoA.Server.Manager_1.0.2_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUaStqd3RUTXJkV0pFQ2Jqek5zcExEVEJmUVlMRWhNV0g4dExZYmZVTThDVnZ5WW1wb0RYdXZ1WHpWNGlkZ250d0FQKzQ5NWd5OHVJa2RaeFg0QnFvYnNFencxQ2FRcmc4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NTk3MzI1CWZpbGU6Q29BIFNlcnZlciBNYW5hZ2VyXzEuMC4zX3g2NC1zZXR1cC5leGUJdmVyc2lvbjoxLjAuMwp4cWN6aVZEV0JlbFJTRU5pUE9GaE1sMExHb2lvK1pJdjFMczdrOWUyS3RlQ0wrSWk0dVFjNUdNWjc3Y3o0dHpmc0ROaFB6aUo2a0tCNUh3UjVyaTdDdz09Cg==",
+      "url": "https://github.com/Corfirean/coa-server-manager/releases/download/v1.0.3/CoA.Server.Manager_1.0.3_x64-setup.exe"
     },
     "linux-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUaStqd3RUTXJkV0NVY2pTcllTOXc3cUlrdGpRMHZMeU1Ibklhc29COEMxc1lTSU5qWVBWa0NOS1orTmptWHF3Y1FESG9PeFVOMkdKU2hJR3d2TW5rTkxhRGE4QnBuNXc4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NTU3NjMyCWZpbGU6Q29BIFNlcnZlciBNYW5hZ2VyXzEuMC4yX2FtZDY0LkFwcEltYWdlCXZlcnNpb246MS4wLjIKUFF4U1VBbE4zc3RFV3pTS2VHR3FoQkl2Y0tFKzNOcW9FK2JYTXBucFIrQTlYYUMzYWxIRUpHT21TKzVyT0crMXAxam90ZEdBaWM4ODVjMGdCL2UrQUE9PQo=",
-      "url": "https://github.com/Corfirean/coa-server-manager/releases/download/v1.0.2/CoA.Server.Manager_1.0.2_amd64.AppImage"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUaStqd3RUTXJkV0p3NXNrUk1ad2pDWEY2dHRtRHdPUUdYcEdtREVTVmFVL2NYekFtV1hBaTQvSEs5OWFReWdheTNXeFZ6OFN2ejNDUWtCRWp3MUFYNkdGSFpja2N4ZkE0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NTk3MDI4CWZpbGU6Q29BIFNlcnZlciBNYW5hZ2VyXzEuMC4zX2FtZDY0LkFwcEltYWdlCXZlcnNpb246MS4wLjMKWmhrMFZNdSsrSDZscXI3S0c1S1dMNnltSzNOQjYxUCtFS2dJbHEydmp0T0k1dHVmTUVkdnhWRERTVkt1UTZ4WnRkNHdFOXl5WldDZ0JnSWxEY3N0QlE9PQo=",
+      "url": "https://github.com/Corfirean/coa-server-manager/releases/download/v1.0.3/CoA.Server.Manager_1.0.3_amd64.AppImage"
     }
   }
 }
