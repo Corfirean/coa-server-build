@@ -124,6 +124,9 @@ permissions:
   contents: write
   issues: write
 
+env:
+  OFFICIAL_PLUGINS: companions,content-scaling,playerbots,ah-bot,mod-pbc,npc-enchanter,time-is-time
+
 jobs:
   resolve:
     runs-on: ubuntu-latest
@@ -256,8 +259,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        plugin: [companions, content-scaling, playerbots]
+        plugin: [companions, content-scaling, playerbots, ah-bot, mod-pbc, npc-enchanter, time-is-time]
     env:
+      CORE_SHA: ${{ needs.binaries.outputs.core_sha || needs.reuse.outputs.core_sha }}
       GH_TOKEN: ${{ github.token }}
       PLUGIN_ID: ${{ matrix.plugin }}
       BOTS_SHA: ${{ needs.binaries.outputs.bots_sha || needs.reuse.outputs.bots_sha }}
@@ -301,7 +305,7 @@ jobs:
             'companions'      { $env:BOTS_SHA }
             'content-scaling' { $env:SCALING_SHA }
             'playerbots'      { "$($env:SQUID_SHA)-$($lock.components.'dungeon-clear'.sha)" }
-            default           { 'unknown' }
+            default           { $env:CORE_SHA }
           }
           $cacheSize = if ($env:PLUGIN_ID -eq 'playerbots') { '3200M' } else { '1G' }
           "SCCACHE_DIR=$env:RUNNER_TEMP/sccache" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
@@ -403,7 +407,10 @@ jobs:
               $fallback | ConvertTo-Json -Depth 8 | Set-Content -Path '_prebuilt/squid-fallback.json' -Encoding utf8
             }
           } else {
-            throw "Unknown matrix plugin id: $pluginId"
+            $moduleDir = python -I scripts/plugin-module-source.py --id $pluginId --lock _release-lock/release-lock.json --core-sha $env:CORE_SHA --out _plugin_src
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path $moduleDir)) { throw "Failed to fetch the sources of '$pluginId'." }
+            & $tool qualify-plugins --tree $sdkTreeAbs --only $pluginId --module $moduleDir --staging $stagingRootAbs --out-dir $prebuiltAbs --report $reportPath
+            if ($LASTEXITCODE -ne 0) { throw "Official plugin '$pluginId' failed SDK qualification." }
           }
 
           if (-not (Test-Path "_prebuilt/$pluginId/$pluginId.dll") -or -not (Test-Path "_prebuilt/$pluginId/plugin.json")) {
@@ -575,7 +582,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          foreach ($pluginId in @('companions', 'content-scaling', 'playerbots')) {
+          foreach ($pluginId in $env:OFFICIAL_PLUGINS.Split(',')) {
             if (-not (Test-Path "_prebuilt/$pluginId/$pluginId.dll") -or -not (Test-Path "_prebuilt/$pluginId/plugin.json")) {
               throw "Prebuilt plugin package is missing for '$pluginId'."
             }
@@ -612,7 +619,7 @@ jobs:
             }
           }
 
-          $reports = @('companions', 'content-scaling', 'playerbots') | ForEach-Object {
+          $reports = $env:OFFICIAL_PLUGINS.Split(',') | ForEach-Object {
             Get-Content "_prebuilt/qualification-$_.json" -Raw | ConvertFrom-Json
           }
           $combined = [ordered]@{
@@ -696,11 +703,10 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path '_tree/Core/plugins', '_tree/Core/prebuilt-plugins' | Out-Null
-          python -I scripts/preview-recommended.py _release-lock/release-lock.json _tree/Core/plugins/recommended.json
+          python -I scripts/preview-recommended.py _release-lock/release-lock.json _tree/Core/plugins/recommended.json _prebuilt
           if ($LASTEXITCODE) { throw 'preview-recommended.py failed' }
-          foreach ($pluginId in @('companions', 'content-scaling', 'playerbots')) {
-            Copy-Item "_prebuilt/$pluginId" '_tree/Core/prebuilt-plugins/' -Recurse -Force
-          }
+          python -I scripts/embed-plugins.py --prebuilt _prebuilt --tree _tree --ids $env:OFFICIAL_PLUGINS
+          if ($LASTEXITCODE) { throw 'embed-plugins.py failed' }
       - name: Restore frozen navigation data
         shell: pwsh
         run: python scripts/restore-navigation.py --lock _release-lock/release-lock.json --tree _tree --download _navigation-download

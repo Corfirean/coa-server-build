@@ -107,6 +107,9 @@ permissions:
   contents: write
   actions: read
 
+env:
+  OFFICIAL_PLUGINS: companions,content-scaling,playerbots,ah-bot,mod-pbc,npc-enchanter,time-is-time
+
 jobs:
   resolve:
     runs-on: ubuntu-latest
@@ -224,9 +227,6 @@ jobs:
       - name: Prepare pinned Dungeon Clear and reviewed validation patches
         if: inputs.plugin_host != true
         run: python3 -B scripts/prepare-external-modules.py --core _core
-      - name: Prepare pinned mod-pbc (static core module for plugin host)
-        if: inputs.plugin_host == true
-        run: python3 -B scripts/prepare-external-modules.py --core _core --only mod-pbc
       - name: Record the exact commits
         env:
           SQUID_RESOLVED_TAG: ${{ steps.squid.outputs.squid_tag }}
@@ -404,6 +404,12 @@ jobs:
           "$tool" qualify-plugins --tree "$sdk_tree" --only content-scaling --scaling "$scaling_src" --staging "$staging" --out-dir "$prebuilt" --report "$prebuilt/qualification-content-scaling.json"
           "$tool" qualify-plugins --tree "$sdk_tree" --only companions --bots "$bots_src" --staging "$staging" --out-dir "$prebuilt" --report "$prebuilt/qualification-companions.json"
 
+          modules="${OFFICIAL_PLUGINS#companions,content-scaling,playerbots,}"
+          for id in ${modules//,/ }; do
+            module_src=$(python3 -I scripts/plugin-module-source.py --id "$id" --lock _release-lock/release-lock.json --core-sha "$CORE_SHA" --out _plugin_src)
+            "$tool" qualify-plugins --tree "$sdk_tree" --only "$id" --module "$module_src" --staging "$staging" --out-dir "$prebuilt" --report "$prebuilt/qualification-$id.json"
+          done
+
           squid_sha_effective="$SQUID_SHA"
           squid_tag_effective="$SQUID_TAG"
           squid_fallback="false"
@@ -434,8 +440,8 @@ jobs:
             result: "passed",
             hostFingerprint: .[0].hostFingerprint,
             compiler: .[0].compiler,
-            plugins: (.[0].plugins + .[1].plugins + .[2].plugins)
-          }' "$prebuilt/qualification-companions.json" "$prebuilt/qualification-content-scaling.json" "$prebuilt/qualification-playerbots.json" > _plugin-qualification.json
+            plugins: (map(.plugins) | add)
+          }' $(for id in ${OFFICIAL_PLUGINS//,/ }; do echo "$prebuilt/qualification-$id.json"; done) > _plugin-qualification.json
           if [ "$squid_fallback" = "true" ]; then
             jq --slurpfile fb _prebuilt/squid-fallback.json '. + {squidFallback: $fb[0]}' _plugin-qualification.json > _plugin-qualification.json.tmp
             mv _plugin-qualification.json.tmp _plugin-qualification.json
@@ -460,8 +466,8 @@ jobs:
                 "$PWD/plugins-rt-$set_name.json" >/dev/null
             done
           }
-          check_runtime_set companions companions content-scaling
-          check_runtime_set playerbots playerbots content-scaling
+          check_runtime_set companions companions content-scaling ${modules//,/ }
+          check_runtime_set playerbots playerbots content-scaling ${modules//,/ }
 
           echo "SQUID_SHA=$squid_sha_effective" >> "$GITHUB_ENV"
           echo "SQUID_TAG=$squid_tag_effective" >> "$GITHUB_ENV"
@@ -517,10 +523,8 @@ jobs:
         if: inputs.plugin_host == true
         run: |
           mkdir -p _tree/Core/plugins _tree/Core/prebuilt-plugins
-          python3 -I scripts/preview-recommended.py _release-lock/release-lock.json _tree/Core/plugins/recommended.json
-          for pluginId in companions content-scaling playerbots; do
-            cp -r "_prebuilt/$pluginId" _tree/Core/prebuilt-plugins/
-          done
+          python3 -I scripts/preview-recommended.py _release-lock/release-lock.json _tree/Core/plugins/recommended.json _prebuilt
+          python3 -I scripts/embed-plugins.py --prebuilt _prebuilt --tree _tree --ids "$OFFICIAL_PLUGINS"
       - name: Restore frozen navigation data
         run: python3 scripts/restore-navigation.py --lock _release-lock/release-lock.json --tree _tree --download _navigation-download
       - name: Fetch the signed base package for database acceptance
@@ -591,7 +595,7 @@ jobs:
           if [ "$PLUGIN_HOST" = "true" ]; then
             test -s _extracted/Core/plugins/recommended.json
             test -s _extracted/Core/plugins/sdk-source.json
-            for id in companions content-scaling playerbots; do
+            for id in ${OFFICIAL_PLUGINS//,/ }; do
               test -s "_extracted/Core/prebuilt-plugins/$id/$id.so"
               test -s "_extracted/Core/prebuilt-plugins/$id/plugin.json"
             done

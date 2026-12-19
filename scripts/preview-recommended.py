@@ -4,9 +4,13 @@ The preview core loads Content Scaling, Companions and SQUID's Playerbots (with 
 instead of having them built in. The Manager builds them on the server's PC before the first start; this
 file names the exact commits the stable release it is made from was built and qualified with.
 
-usage: python -I preview-recommended.py <stable release-lock.json> <out recommended.json>
+The optional modules that were part of the world server before (NPC Enchanter and the like) follow the same way. They
+are installed unless the owner has them switched off; their commits are those of the prebuilt plugins.
+
+usage: python -I preview-recommended.py <stable release-lock.json> <out recommended.json> [<prebuilt plugins dir>]
 """
 import json
+import os
 import re
 import sys
 
@@ -42,6 +46,14 @@ def main():
             {'id': 'companions', 'repo': bots_repo, 'commit': bots, 'when': 'unless:playerbots'},
         ],
     }
+    if len(sys.argv) > 3:
+        for module in ('ah-bot', 'mod-pbc', 'npc-enchanter', 'time-is-time'):
+            with open(os.path.join(sys.argv[3], module, 'plugin.json'), encoding='utf-8') as f:
+                commit = json.load(f).get('source_commit') or ''
+            if not SHA.match(commit):
+                raise SystemExit(f'{module}: the prebuilt plugin names no source commit')
+            repo = c['mod-pbc']['repository'] if module == 'mod-pbc' else 'Corfirean/azerothcore-wotlk-coa'
+            recommended['modules'].append({'id': module, 'repo': repo, 'commit': commit})
     with open(sys.argv[2], 'w', encoding='utf-8', newline='\n') as f:
         json.dump(recommended, f, indent=1)
         f.write('\n')

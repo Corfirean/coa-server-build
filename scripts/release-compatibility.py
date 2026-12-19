@@ -78,8 +78,9 @@ def apply(folder, lock_path, sources_folder, platform, tool, schema_base=None, p
 def minimum_manager(requested, client_patch_version, isolated_validation=False, plugin_host=False):
     newest = lambda *versions: max(versions, key=lambda version: tuple(int(part) for part in version.split('.')))
     if plugin_host:
-        # Modular plugin-host packages require Manager 1.0.0+ (auto-migrates preview users and installs prebuilt plugins).
-        requested = newest(requested, '1.0.0')
+        # 1.0.4 installs a module when it is switched on. Earlier Managers only changed its settings file, which for the
+        # modules that are no longer part of the world server would leave them switched on without doing anything.
+        requested = newest(requested, '1.0.4')
     # Custom Races 2.0.2 adds the retail body cache, the subclass client patches and the newer subclass addon; only
     # Manager 0.9.15 installs that client, earlier Managers would leave 2.0 beside a 2.0.2 server.
     if tuple(int(part) for part in client_patch_version.split('.')) >= (2, 0, 2):

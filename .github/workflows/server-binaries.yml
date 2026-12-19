@@ -289,10 +289,6 @@ jobs:
         if: inputs.plugin_host != true
         shell: pwsh
         run: python -B _pipeline/scripts/prepare-external-modules.py --core .
-      - name: Prepare pinned mod-pbc (static core module for plugin host)
-        if: inputs.plugin_host == true
-        shell: pwsh
-        run: python -B _pipeline/scripts/prepare-external-modules.py --core . --only mod-pbc
       - name: Place the modules where the core expects them
         id: shas
         shell: pwsh
