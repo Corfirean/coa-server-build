@@ -1,0 +1,44 @@
+name: preview-verify
+# Qualification and verification pipeline for CoA Modules Preview.
+# Validates ABI compatibility, DLL import contracts, absence of static/dynamic module duplication,
+# and server startup/shutdown under the dynamic plugin host.
+
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      bundle_artifact:
+        description: 'Name of the packaged bundle artifact to download and verify'
+        type: string
+        default: 'preview-server-bundle'
+
+jobs:
+  verify_modular_preview:
+    name: Verify Preview Qualification Matrix
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download Packaged Preview Bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.bundle_artifact || 'preview-server-bundle' }}
+          path: bundle/
+
+      - name: Run Qualification Script (Fail-Closed)
+        shell: pwsh
+        run: |
+          powershell -ExecutionPolicy Bypass -File scripts/preview-verify.ps1 `
+            -BundleDir "$PWD/bundle" `
+            -ReportOut "PREVIEW_BUILDER_QUALIFICATION.md" `
+            -VerdictOut "preview-qualification-verdict.json"
+
+      - name: Upload Verification Report and Verdict
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: preview-verification-report
+          path: |
+            PREVIEW_BUILDER_QUALIFICATION.md
+            preview-qualification-verdict.json

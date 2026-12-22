@@ -1,0 +1,72 @@
+name: preview-linux-e2e
+# Installs a signed Linux Modules Preview package with the Manager's own Docker installer (database included) and runs
+# its plugin host in the server's runtime image (`worldserver --plugins-check`). Game data is not available here, so a
+# full server start is checked on a real Linux PC; module builds are checked by preview-modules-linux.
+
+on:
+  push:
+    branches:
+      - 'feat/linux-preview-**'
+    paths:
+      - '.github/workflows/preview-linux-e2e.yml'
+  workflow_call:
+    inputs:
+      package_run_id:
+        description: 'Run that made the preview-linux-package artifact; empty = the calling run'
+        default: ''
+        type: string
+      manager_ref:
+        default: 'feat/linux-preview-manager'
+        type: string
+  workflow_dispatch:
+    inputs:
+      package_run_id:
+        description: 'preview-package-linux run that made the preview-linux-package artifact'
+        required: true
+        type: string
+      manager_ref:
+        default: 'feat/linux-preview-manager'
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  install:
+    name: Docker install and plugin host in the runtime image
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: Corfirean/coa-server-manager
+          ref: ${{ inputs.manager_ref }}
+          path: _manager
+      - uses: actions/download-artifact@v4
+        with:
+          name: preview-linux-package
+          path: pkg
+          run-id: ${{ inputs.package_run_id || github.run_id }}
+          github-token: ${{ github.token }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: _manager
+      - name: Install the package
+        env:
+          COA_TEST_PACKAGE: ${{ github.workspace }}/pkg/_out
+          COA_TEST_OUT: ${{ github.workspace }}/e2e
+        run: |
+          set -euo pipefail
+          ls -la pkg/_out
+          mkdir -p "$COA_TEST_OUT"
+          cargo test --manifest-path _manager/Cargo.toml -p coa-core --lib \
+            docker::install::tests::ci_installs_the_linux_preview_package_with_docker -- --ignored --exact --nocapture
+          cat "$COA_TEST_OUT/plugins-check.json"
+      - name: Server logs
+        if: failure()
+        run: |
+          docker ps -a || true
+          for c in $(docker ps -aq); do docker logs --tail 80 "$c" || true; done

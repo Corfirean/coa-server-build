@@ -1,0 +1,11 @@
+{
+  "version": "0.9.20",
+  "notes": "CSM Modules Preview 0.9.20",
+  "pub_date": "2026-12-08T04:33:53Z",
+  "platforms": {
+    "windows-x86_64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUaStqd3RUTXJkV0dpTUtWeTdJN3hZT0crdXNRYUVLQXorYzdDNVltdlNYMDhPSytsQUQzM2VNakxDcU5DMkxGazJiWlFjWjNLazBMS1BUS3p4aytkSXlrY3ROeVJxMEFBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzAzOTg3CWZpbGU6Q1NNIE1vZHVsZXMgUHJldmlld18wLjkuMjBfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuOS4yMAphZjRWUkwrZS96Y3k1eTQ5TllSNHUwc29tZUJUbDBVSUhncXFZR2F1TE5Dc3FycmFpNXBSOHV4UXFpVzZTdTAzaGdZS1JWT3c5eGNNVER5YlJWK1pBQT09Cg==",
+      "url": "https://github.com/Corfirean/coa-server-manager/releases/download/preview-v0.9.20/CSM.Modules.Preview_0.9.20_x64-setup.exe"
+    }
+  }
+}

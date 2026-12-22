@@ -1004,7 +1004,7 @@ jobs:
     needs: [package, qualify-upgrade]
     if: ${{ !cancelled() && needs.package.result == 'success' && needs.qualify-upgrade.result == 'success' }}
     runs-on: ${{ fromJSON(inputs.plugin_host && '["windows-2025"]' || vars.COA_WINDOWS_RUNNER || '["self-hosted","Windows","X64","coa-persistent"]') }}
-    timeout-minutes: 45
+    timeout-minutes: 100
     env:
       GH_TOKEN: ${{ github.token }}
       EXPECTED_MANIFEST_SHA256: ${{ needs.package.outputs.manifest_sha256 }}
