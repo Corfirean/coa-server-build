@@ -394,7 +394,25 @@ jobs:
             $squidDir = "_plugin_src/mod-playerbots/$squidSha"
             Fetch-PluginRepo $squidDir 'https://github.com/Zyth45/mod-playerbots.git' $squidSha
             $squidDirAbs = (Resolve-Path $squidDir).Path
-            & $tool qualify-plugins --tree $sdkTreeAbs --only playerbots --squid $squidDirAbs --dungeon-clear $dcDirAbs --staging $stagingRootAbs --out-dir $prebuiltAbs --report $reportPath
+            $qualifyArgs = @('qualify-plugins', '--tree', $sdkTreeAbs, '--only', 'playerbots', '--squid', $squidDirAbs, '--dungeon-clear', $dcDirAbs, '--staging', $stagingRootAbs, '--out-dir', $prebuiltAbs, '--report', $reportPath)
+            if ($isFallback) {
+              # The fallback stops as soon as the new SQUID has its package: the package job waits for both.
+              $build = Start-Process -FilePath $tool -ArgumentList $qualifyArgs -NoNewWindow -PassThru
+              $null = $build.Handle
+              while (-not $build.WaitForExit(60000)) {
+                $done = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID/artifacts?name=windows-prebuilt-plugin-playerbots" --jq .total_count
+                if (-not $LASTEXITCODE -and [int]$done -gt 0) {
+                  Write-Host 'The new SQUID revision built; the fallback is not needed.'
+                  taskkill /T /F /PID $build.Id | Out-Null
+                  "built=false" >> $env:GITHUB_OUTPUT
+                  $global:LASTEXITCODE = 0
+                  return
+                }
+              }
+              $global:LASTEXITCODE = $build.ExitCode
+            } else {
+              & $tool @qualifyArgs
+            }
             if ($LASTEXITCODE -ne 0) {
               if ($isFallback) { throw "SQUID fallback $($fallback.fallbackRef) ($squidSha) failed plugin SDK qualification." }
               Write-Warning "SQUID $($env:SQUID_TAG) ($squidSha) failed plugin qualification; the package step takes the fallback build."
@@ -429,7 +447,8 @@ jobs:
         if: steps.build_plugin.outputs.built != 'false'
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.plugin == 'playerbots-fallback' && 'windows-squid-fallback' || format('windows-prebuilt-plugin-{0}', matrix.plugin) }}
+          # A failed new SQUID must not take the plugin's artifact name: that name tells the fallback to stop.
+          name: ${{ steps.build_plugin.outputs.latest_failed == 'true' && 'windows-squid-latest-failed' || matrix.plugin == 'playerbots-fallback' && 'windows-squid-fallback' || format('windows-prebuilt-plugin-{0}', matrix.plugin) }}
           path: _prebuilt/**
           if-no-files-found: error
           retention-days: 14

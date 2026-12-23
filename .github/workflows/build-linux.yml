@@ -593,7 +593,25 @@ jobs:
               fetch_repo "$dc_src" "$dc_repo" "$dc_sha"
               squid_src="$PWD/_plugin_src/mod-playerbots/$squid_sha"
               fetch_repo "$squid_src" Zyth45/mod-playerbots "$squid_sha"
-              if ! qualify --squid "$squid_src" --dungeon-clear "$dc_src"; then
+              built=true
+              if [ "$fallback_build" = true ]; then
+                # The fallback stops as soon as the new SQUID has its package: the package job waits for both.
+                qualify --squid "$squid_src" --dungeon-clear "$dc_src" &
+                build=$!
+                while kill -0 "$build" 2>/dev/null; do
+                  sleep 60
+                  done_count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=linux-prebuilt-plugin-playerbots" --jq .total_count || echo 0)
+                  if [ "$done_count" != 0 ] && kill "$build" 2>/dev/null; then
+                    echo "The new SQUID revision built; the fallback is not needed."
+                    echo built=false >> "$GITHUB_OUTPUT"
+                    exit 0
+                  fi
+                done
+                wait "$build" || built=false
+              else
+                qualify --squid "$squid_src" --dungeon-clear "$dc_src" || built=false
+              fi
+              if [ "$built" = false ]; then
                 [ "$fallback_build" = false ] || { echo "The SQUID fallback $squid_sha also failed plugin SDK qualification." >&2; exit 1; }
                 echo "::warning::SQUID $squid_sha failed Linux plugin SDK qualification; the package job takes the fallback build."
                 rm -rf _prebuilt && mkdir _prebuilt
@@ -621,7 +639,8 @@ jobs:
         if: steps.build_plugin.outputs.built != 'false'
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.plugin == 'playerbots-fallback' && 'linux-squid-fallback' || format('linux-prebuilt-plugin-{0}', matrix.plugin) }}
+          # A failed new SQUID must not take the plugin's artifact name: that name tells the fallback to stop.
+          name: ${{ steps.build_plugin.outputs.latest_failed == 'true' && 'linux-squid-latest-failed' || matrix.plugin == 'playerbots-fallback' && 'linux-squid-fallback' || format('linux-prebuilt-plugin-{0}', matrix.plugin) }}
           path: _prebuilt/**
           if-no-files-found: error
           retention-days: 14
