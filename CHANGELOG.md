@@ -8,7 +8,7 @@ Published releases and previews. Pre-release entries do not change the stable up
 
 Dates follow GitHub publication (UTC); legacy records retain their archived dates. Newest releases first.
 
-## 0.261223.170 (Pre-release) — 2026-12-23
+## 0.261223.170 — 2026-12-23
 
 - Summoned altbots now show their saved transmogs.
 - Manastorm scaling queries now match lowercase Linux database table names.
