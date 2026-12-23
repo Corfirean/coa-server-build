@@ -10,6 +10,16 @@ def api(path):
     return json.loads(subprocess.check_output(['gh', 'api', path], encoding='utf-8'))
 
 
+def job_log(repo, job_id):
+    # The log of a finished job, also while the rest of its run is still going (`gh run view --log` is not).
+    command = ['gh', 'api', f'repos/{repo}/actions/jobs/{job_id}/logs']
+    for flags in (['--allow-escape-sequences'], []):  # newer gh refuses coloured logs without the flag
+        result = subprocess.run(command + flags, capture_output=True, encoding='utf-8', errors='replace')
+        if result.returncode == 0:
+            return result.stdout
+    raise RuntimeError('Cannot read the log of the verified build job: ' + result.stderr.strip())
+
+
 def validate_delta(comparison):
     files = comparison.get('files', [])
     if comparison.get('status') not in ('ahead', 'identical') or len(files) >= 300:
@@ -51,7 +61,7 @@ def main():
     for sha in [os.environ['OLD_CORE'], *pins.values()]:
         if not re.fullmatch('[0-9a-f]{40}', sha):
             raise RuntimeError('Exact source SHAs are required')
-    log = subprocess.check_output(['gh', 'run', 'view', run, '--repo', repo, '--job', str(build['id']), '--log'], encoding='utf-8')
+    log = job_log(repo, build['id'])
     plugin_host = os.environ.get('PLUGIN_HOST') == 'true'
     rebuild = {item.strip() for item in os.environ.get('REBUILD', '').split(',') if item.strip()}
     if rebuild and os.environ['OLD_CORE'] != pins['core_sha']:
