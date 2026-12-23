@@ -23,6 +23,10 @@ on:
       plugins_run_id:
         type: string
         default: ""
+      rebuild_plugins:
+        type: string
+        description: Comma-separated plugin ids to compile again; the others come from plugins_run_id (same core and plugin ABI), the host and SDK from binaries_run_id
+        default: ""
       release_version:
         type: string
         description: Optional release version (0.yyMMdd.build); must be newer than stable
@@ -85,6 +89,9 @@ on:
       plugins_run_id:
         description: Completed run with successful build-plugins artifacts (reuse verified prebuilt plugins)
         default: ""
+      rebuild_plugins:
+        description: Comma-separated plugin ids to compile again; the others come from plugins_run_id (same core and plugin ABI), the host and SDK from binaries_run_id
+        default: ""
       release_version:
         description: Optional release version (0.yyMMdd.build); must be newer than stable
         default: ''
@@ -116,7 +123,7 @@ on:
         default: true
 
 concurrency:
-  group: build
+  group: build${{ startsWith(github.ref, 'refs/heads/ci/') && format('-{0}', github.ref_name) || '' }}
   cancel-in-progress: false
 
 permissions:
@@ -147,6 +154,7 @@ jobs:
       scaling: ${{ steps.lock.outputs.scaling }}
       squid: ${{ steps.lock.outputs.squid }}
       manager: ${{ steps.lock.outputs.manager }}
+      plugin_matrix: ${{ steps.matrix.outputs.jobs }}
     steps:
       - uses: actions/checkout@v7
       - name: Load shared daily snapshot
@@ -158,6 +166,13 @@ jobs:
       - name: Freeze all sources before compilation
         id: lock
         run: python3 scripts/candidate-lock.py
+      - name: Choose the plugins to compile
+        id: matrix
+        env:
+          REBUILD: ${{ inputs.rebuild_plugins }}
+          PLUGINS_RUN: ${{ inputs.plugins_run_id }}
+          BINARIES_RUN: ${{ inputs.binaries_run_id }}
+        run: python3 scripts/plugin-reuse.py matrix --ids "$OFFICIAL_PLUGINS" --rebuild "$REBUILD" --plugins-run "$PLUGINS_RUN" --binaries-run "$BINARIES_RUN" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
           name: release-lock-windows
@@ -187,6 +202,8 @@ jobs:
       BOTS: ${{ needs.resolve.outputs.bots }}
       SCALING: ${{ needs.resolve.outputs.scaling }}
       SQUID: ${{ needs.resolve.outputs.squid }}
+      REBUILD: ${{ inputs.rebuild_plugins }}
+      PLUGIN_HOST: ${{ inputs.plugin_host || false }}
     outputs:
       core_sha: ${{ steps.pins.outputs.core_sha }}
       bots_sha: ${{ steps.pins.outputs.bots_sha }}
@@ -232,7 +249,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'coa-launcher did not build.' }
           }
       - name: Save release-tool cache
-        if: steps.release-cache.outputs.cache-hit != 'true'
+        if: steps.release-cache.outputs.cache-hit != 'true' && !startsWith(github.ref, 'refs/heads/ci/')
         uses: actions/cache/save@v6
         continue-on-error: true
         with:
@@ -253,13 +270,15 @@ jobs:
 
   build-plugins:
     needs: [resolve, binaries, reuse, release-tool]
-    if: ${{ !cancelled() && inputs.plugin_host && inputs.plugins_run_id == '' && needs.release-tool.result == 'success' && (needs.binaries.result == 'success' || needs.reuse.result == 'success') }}
+    if: ${{ !cancelled() && inputs.plugin_host && needs.resolve.outputs.plugin_matrix != '[]' && needs.release-tool.result == 'success' && (needs.binaries.result == 'success' || needs.reuse.result == 'success') }}
     runs-on: windows-2025
     timeout-minutes: 210
+    # The previous stable SQUID is compiled beside the new one; it only matters when the new one does not build.
+    continue-on-error: ${{ matrix.plugin == 'playerbots-fallback' }}
     strategy:
       fail-fast: false
       matrix:
-        plugin: [companions, content-scaling, playerbots, ah-bot, mod-pbc, npc-enchanter, time-is-time]
+        plugin: ${{ fromJSON(needs.resolve.outputs.plugin_matrix) }}
     env:
       CORE_SHA: ${{ needs.binaries.outputs.core_sha || needs.reuse.outputs.core_sha }}
       GH_TOKEN: ${{ github.token }}
@@ -294,50 +313,22 @@ jobs:
           path: _binaries
           run-id: ${{ inputs.binaries_run_id || github.run_id }}
           github-token: ${{ github.token }}
+      - name: Require the host pair of this core
+        shell: pwsh
+        env:
+          HOST_CORE_SHA: ${{ inputs.binary_core_ref || needs.binaries.outputs.core_sha || needs.reuse.outputs.core_sha }}
+        run: |
+          $pair = Get-Content _binaries/pair.json -Raw | ConvertFrom-Json
+          if ($pair.coreCommit -ne $env:HOST_CORE_SHA) { throw "The SDK was built from core $($pair.coreCommit), not $env:HOST_CORE_SHA." }
+          if (-not $pair.abiFingerprint) { throw 'pair.json has no plugin ABI fingerprint.' }
       - name: Install pinned MSVC toolset for plugin build
         shell: pwsh
         run: ./scripts/install-pinned-msvc.ps1 -Toolset '14.44'
-      - name: Configure plugin compiler cache environment
-        shell: pwsh
-        run: |
-          $lock = Get-Content _release-lock/release-lock.json -Raw | ConvertFrom-Json
-          $pluginCacheSha = switch ($env:PLUGIN_ID) {
-            'companions'      { $env:BOTS_SHA }
-            'content-scaling' { $env:SCALING_SHA }
-            'playerbots'      { "$($env:SQUID_SHA)-$($lock.components.'dungeon-clear'.sha)" }
-            default           { $env:CORE_SHA }
-          }
-          $cacheSize = if ($env:PLUGIN_ID -eq 'playerbots') { '3200M' } else { '1G' }
-          "SCCACHE_DIR=$env:RUNNER_TEMP/sccache" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
-          "SCCACHE_CACHE_SIZE=$cacheSize" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
-          "SCCACHE_IGNORE_SERVER_IO_ERROR=1" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
-          "PLUGIN_CACHE_SHA=$pluginCacheSha" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
-      - name: Install pinned sccache for plugin builds
-        id: sccache
-        continue-on-error: true
-        uses: mozilla-actions/sccache-action@d651010b8da762cde178750d8eda7b5febfe147a # v0.0.9
-        with:
-          version: v0.10.0
-      - name: Restore plugin compiler cache
-        id: plugin-cache
-        uses: actions/cache/restore@v6
-        continue-on-error: true
-        with:
-          path: ${{ runner.temp }}/sccache
-          key: trusted-plugin-sccache-v2-${{ runner.os }}-${{ runner.arch }}-${{ matrix.plugin }}-${{ hashFiles('_binaries/pair.json') }}-${{ env.PLUGIN_CACHE_SHA }}
-          restore-keys: |
-            trusted-plugin-sccache-v2-${{ runner.os }}-${{ runner.arch }}-${{ matrix.plugin }}-${{ hashFiles('_binaries/pair.json') }}-
-            trusted-plugin-sccache-v2-${{ runner.os }}-${{ runner.arch }}-${{ matrix.plugin }}-
       - name: Build and qualify official plugin (${{ matrix.plugin }})
         id: build_plugin
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $sccacheExe = Get-Command sccache.exe -ErrorAction SilentlyContinue
-          if ($sccacheExe) {
-            sccache --zero-stats | Out-Null
-            $env:COA_COMPILER_LAUNCHER = $sccacheExe.Source
-          }
           $sdkTreeAbs = Join-Path $env:RUNNER_TEMP 's'
           $sdkCore = Join-Path $sdkTreeAbs 'Core'
           if (Test-Path $sdkTreeAbs) { Remove-Item -Recurse -Force $sdkTreeAbs }
@@ -364,6 +355,8 @@ jobs:
           $prebuiltAbs = (Resolve-Path '_prebuilt').Path
           $stagingRootAbs = Join-Path $env:RUNNER_TEMP 'p'
           $pluginId = $env:PLUGIN_ID
+          $isFallback = $pluginId -eq 'playerbots-fallback'
+          if ($isFallback) { $pluginId = 'playerbots' }
           $reportPath = Join-Path $prebuiltAbs "qualification-$pluginId.json"
 
           if ($pluginId -eq 'companions') {
@@ -379,6 +372,17 @@ jobs:
             & $tool qualify-plugins --tree $sdkTreeAbs --only content-scaling --scaling $scalingDirAbs --staging $stagingRootAbs --out-dir $prebuiltAbs --report $reportPath
             if ($LASTEXITCODE -ne 0) { throw "Official plugin 'content-scaling' failed SDK qualification." }
           } elseif ($pluginId -eq 'playerbots') {
+            $squidSha = $env:SQUID_SHA
+            if ($isFallback) {
+              $fallback = python -I scripts/squid-fallback.py resolve --lock _release-lock/release-lock.json | ConvertFrom-Json
+              if ($LASTEXITCODE) { throw 'Cannot resolve the previous stable SQUID revision.' }
+              if (-not $fallback.available) {
+                Write-Host "No distinct stable SQUID fallback: $($fallback.reason)"
+                "built=false" >> $env:GITHUB_OUTPUT
+                return
+              }
+              $squidSha = $fallback.fallbackSha
+            }
             $lock = Get-Content _release-lock/release-lock.json -Raw | ConvertFrom-Json
             $dcRepo = $lock.components.'dungeon-clear'.repository
             $dcSha = $lock.components.'dungeon-clear'.sha
@@ -387,25 +391,19 @@ jobs:
             Fetch-PluginRepo $dcDir "https://github.com/$dcRepo.git" $dcSha
             $dcDirAbs = (Resolve-Path $dcDir).Path
 
-            $squidDir = "_plugin_src/mod-playerbots/$($env:SQUID_SHA)"
-            Fetch-PluginRepo $squidDir 'https://github.com/Zyth45/mod-playerbots.git' $env:SQUID_SHA
+            $squidDir = "_plugin_src/mod-playerbots/$squidSha"
+            Fetch-PluginRepo $squidDir 'https://github.com/Zyth45/mod-playerbots.git' $squidSha
             $squidDirAbs = (Resolve-Path $squidDir).Path
             & $tool qualify-plugins --tree $sdkTreeAbs --only playerbots --squid $squidDirAbs --dungeon-clear $dcDirAbs --staging $stagingRootAbs --out-dir $prebuiltAbs --report $reportPath
             if ($LASTEXITCODE -ne 0) {
-              Write-Warning "SQUID $($env:SQUID_TAG) ($($env:SQUID_SHA)) failed plugin qualification; checking last stable SQUID fallback."
-              $fallback = python -I scripts/squid-fallback.py resolve --lock _release-lock/release-lock.json | ConvertFrom-Json
-              if ($LASTEXITCODE -ne 0 -or -not $fallback.available) {
-                throw "SQUID ($($env:SQUID_TAG)) failed plugin SDK qualification and no distinct stable fallback exists."
-              }
-              $squidDirFallback = "_plugin_src/mod-playerbots/$($fallback.fallbackSha)"
-              Fetch-PluginRepo $squidDirFallback 'https://github.com/Zyth45/mod-playerbots.git' $fallback.fallbackSha
-              $squidDirFallbackAbs = (Resolve-Path $squidDirFallback).Path
-              & $tool qualify-plugins --tree $sdkTreeAbs --only playerbots --squid $squidDirFallbackAbs --dungeon-clear $dcDirAbs --staging $stagingRootAbs --out-dir $prebuiltAbs --report $reportPath
-              if ($LASTEXITCODE -ne 0) {
-                throw "SQUID fallback $($fallback.fallbackRef) ($($fallback.fallbackSha)) also failed plugin SDK qualification."
-              }
-              $fallback | ConvertTo-Json -Depth 8 | Set-Content -Path '_prebuilt/squid-fallback.json' -Encoding utf8
+              if ($isFallback) { throw "SQUID fallback $($fallback.fallbackRef) ($squidSha) failed plugin SDK qualification." }
+              Write-Warning "SQUID $($env:SQUID_TAG) ($squidSha) failed plugin qualification; the package step takes the fallback build."
+              Get-ChildItem _prebuilt -Force | Remove-Item -Recurse -Force
+              @{ failedSha = $squidSha } | ConvertTo-Json | Set-Content -Path '_prebuilt/playerbots-failed.json' -Encoding utf8
+              "latest_failed=true" >> $env:GITHUB_OUTPUT
+              return
             }
+            if ($isFallback) { $fallback | ConvertTo-Json -Depth 8 | Set-Content -Path '_prebuilt/squid-fallback.json' -Encoding utf8 }
           } else {
             $moduleDir = python -I scripts/plugin-module-source.py --id $pluginId --lock _release-lock/release-lock.json --core-sha $env:CORE_SHA --out _plugin_src
             if ($LASTEXITCODE -ne 0 -or -not (Test-Path $moduleDir)) { throw "Failed to fetch the sources of '$pluginId'." }
@@ -417,7 +415,7 @@ jobs:
             throw "Prebuilt output missing for plugin '$pluginId'."
           }
       - name: Preserve failed plugin build logs
-        if: failure()
+        if: failure() || steps.build_plugin.outputs.latest_failed == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: windows-plugin-build-failure-${{ matrix.plugin }}
@@ -427,33 +425,11 @@ jobs:
             ${{ runner.temp }}/p/**/CMakeLists.txt
           if-no-files-found: ignore
           retention-days: 7
-      - name: Flush plugin compiler cache
-        id: sccache_flush
-        if: always() && steps.sccache.outcome == 'success'
-        continue-on-error: true
-        shell: pwsh
-        run: |
-          sccache --show-stats
-          sccache --show-stats --stats-format json | Set-Content plugin-cache-stats.json -Encoding utf8NoBOM
-          python scripts/cache-summary.py plugin-cache-stats.json
-          $stats = (Get-Content plugin-cache-stats.json -Raw | ConvertFrom-Json).stats
-          $misses = 0
-          foreach ($p in $stats.cache_misses.counts.PSObject.Properties) { $misses += [int64]$p.Value }
-          $hasFiles = (Test-Path $env:SCCACHE_DIR) -and $null -ne (Get-ChildItem $env:SCCACHE_DIR -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1)
-          $shouldSave = ($misses -gt 0 -and $hasFiles).ToString().ToLowerInvariant()
-          "should_save=$shouldSave" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          sccache --stop-server
-      - name: Save plugin compiler cache
-        if: always() && steps.sccache.outcome == 'success' && steps.plugin-cache.outputs.cache-primary-key != '' && steps.plugin-cache.outputs.cache-hit != 'true' && steps.sccache_flush.outputs.should_save == 'true'
-        continue-on-error: true
-        uses: actions/cache/save@v6
-        with:
-          path: ${{ runner.temp }}/sccache
-          key: ${{ steps.plugin-cache.outputs.cache-primary-key }}${{ steps.build_plugin.outcome != 'success' && format('-partial-{0}-{1}', github.run_id, github.run_attempt) || '' }}
       - name: Preserve prebuilt plugin package
+        if: steps.build_plugin.outputs.built != 'false'
         uses: actions/upload-artifact@v4
         with:
-          name: windows-prebuilt-plugin-${{ matrix.plugin }}
+          name: ${{ matrix.plugin == 'playerbots-fallback' && 'windows-squid-fallback' || format('windows-prebuilt-plugin-{0}', matrix.plugin) }}
           path: _prebuilt/**
           if-no-files-found: error
           retention-days: 14
@@ -514,14 +490,36 @@ jobs:
         with:
           name: windows-release-tool-prebuilt
           path: _manager/target/release
-      - name: Download prebuilt official plugins
-        if: inputs.plugin_host
+      - name: Download the plugins compiled by this run
+        if: inputs.plugin_host && needs.resolve.outputs.plugin_matrix != '[]'
         uses: actions/download-artifact@v4
         with:
           pattern: windows-prebuilt-plugin-*
-          path: _prebuilt
+          path: _built
           merge-multiple: true
-          run-id: ${{ inputs.plugins_run_id || github.run_id }}
+      - name: Download the SQUID fallback package
+        if: inputs.plugin_host && needs.resolve.outputs.plugin_matrix != '[]'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: windows-squid-fallback*
+          path: _fallback
+          merge-multiple: true
+      - name: Download the reused prebuilt plugins
+        if: inputs.plugin_host && inputs.plugins_run_id != ''
+        uses: actions/download-artifact@v4
+        with:
+          pattern: windows-prebuilt-plugin-*
+          path: _reused
+          merge-multiple: true
+          run-id: ${{ inputs.plugins_run_id }}
+          github-token: ${{ github.token }}
+      - name: Download the source lock of the reused plugins
+        if: inputs.plugin_host && inputs.plugins_run_id != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: release-lock-windows
+          path: _reused-lock
+          run-id: ${{ inputs.plugins_run_id }}
           github-token: ${{ github.token }}
       - name: Build coa-release and the repack launcher
         if: inputs.plugin_host != true
@@ -576,6 +574,20 @@ jobs:
         run: |
           $lock = Get-Content _release-lock/release-lock.json -Raw | ConvertFrom-Json
           "SQUID_TAG=$($lock.components.squid.ref)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Collect the official plugins and check them against this host
+        if: inputs.plugin_host
+        shell: pwsh
+        env:
+          REBUILD: ${{ inputs.rebuild_plugins }}
+          PLUGINS_RUN: ${{ inputs.plugins_run_id }}
+          HOST_CORE_SHA: ${{ inputs.binary_core_ref || env.CORE_SHA }}
+        run: |
+          $composeArgs = @('--ids', $env:OFFICIAL_PLUGINS, "--rebuild=$env:REBUILD", '--built', '_built', '--fallback', '_fallback',
+            '--lock', '_release-lock/release-lock.json', '--pair', '_binaries/pair.json', '--core-sha', $env:HOST_CORE_SHA,
+            '--extension', 'dll', '--out', '_prebuilt')
+          if ($env:PLUGINS_RUN) { $composeArgs += '--reused', '_reused', '--reused-lock', '_reused-lock/release-lock.json' }
+          python -I scripts/plugin-reuse.py compose @composeArgs
+          if ($LASTEXITCODE) { throw 'The prebuilt plugins do not match this build.' }
       - name: Apply prebuilt official plugins and SQUID fallback metadata
         id: qualify_plugins
         if: inputs.plugin_host
@@ -601,21 +613,24 @@ jobs:
             $squidTagEffective = $fallbackInfo.fallbackRef
             $usedFallback = $true
 
-            $title = 'SQUID fallback active'
-            $bodyPath = '_squid-fallback-issue.md'
-            @(
-              "Latest SQUID revision ``$($fallbackInfo.failedRef)`` (``$($fallbackInfo.failedSha)``) failed CoA Plugin SDK qualification.",
-              "",
-              "Automated build fell back to the previous stable SQUID revision ``$($fallbackInfo.fallbackRef)`` (``$($fallbackInfo.fallbackSha)`` from ``$($fallbackInfo.sourceTag)``) so the daily release is not blocked.",
-              "",
-              "Run: https://github.com/$($env:GITHUB_REPOSITORY)/actions/runs/$($env:GITHUB_RUN_ID)"
-            ) | Set-Content -Path $bodyPath -Encoding utf8
-            $issues = gh issue list --repo $env:GITHUB_REPOSITORY --state open --search "`"$title`" in:title" --json number,title | ConvertFrom-Json
-            $existing = $issues | Where-Object { $_.title -eq $title } | Select-Object -First 1
-            if ($existing) {
-              gh issue edit $existing.number --repo $env:GITHUB_REPOSITORY --body-file $bodyPath
-            } else {
-              gh issue create --repo $env:GITHUB_REPOSITORY --title $title --body-file $bodyPath
+            # A test branch leaves the repository's issues alone.
+            if ($env:GITHUB_REF -notlike 'refs/heads/ci/*') {
+              $title = 'SQUID fallback active'
+              $bodyPath = '_squid-fallback-issue.md'
+              @(
+                "Latest SQUID revision ``$($fallbackInfo.failedRef)`` (``$($fallbackInfo.failedSha)``) failed CoA Plugin SDK qualification.",
+                "",
+                "Automated build fell back to the previous stable SQUID revision ``$($fallbackInfo.fallbackRef)`` (``$($fallbackInfo.fallbackSha)`` from ``$($fallbackInfo.sourceTag)``) so the daily release is not blocked.",
+                "",
+                "Run: https://github.com/$($env:GITHUB_REPOSITORY)/actions/runs/$($env:GITHUB_RUN_ID)"
+              ) | Set-Content -Path $bodyPath -Encoding utf8
+              $issues = gh issue list --repo $env:GITHUB_REPOSITORY --state open --search "`"$title`" in:title" --json number,title | ConvertFrom-Json
+              $existing = $issues | Where-Object { $_.title -eq $title } | Select-Object -First 1
+              if ($existing) {
+                gh issue edit $existing.number --repo $env:GITHUB_REPOSITORY --body-file $bodyPath
+              } else {
+                gh issue create --repo $env:GITHUB_REPOSITORY --title $title --body-file $bodyPath
+              }
             }
           }
 

@@ -35,8 +35,11 @@ class PluginModules(unittest.TestCase):
         for name in ('build.yml', 'build-linux.yml'):
             text = (ROOT / '.github/workflows' / name).read_text(encoding='utf-8')
             self.assertIn('OFFICIAL_PLUGINS: ' + ','.join(expected), text, name)
-        windows = (ROOT / '.github/workflows/build.yml').read_text(encoding='utf-8')
-        self.assertIn('plugin: [' + ', '.join(expected) + ']', windows)
+            # Both matrices are generated from that list, so a plugin cannot be missing from one of them.
+            self.assertIn('plugin: ${{ fromJSON(needs.resolve.outputs.plugin_matrix) }}', text, name)
+            self.assertIn('plugin-reuse.py matrix --ids "$OFFICIAL_PLUGINS"', text, name)
+        reuse = load('plugin-reuse')
+        self.assertEqual(reuse.matrix(expected, [], '', ''), [*expected, reuse.FALLBACK])
 
     def test_the_plugin_carries_the_packaged_settings(self):
         self.write('pre/mod-pbc/mod-pbc.dll', 'dll')

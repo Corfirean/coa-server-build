@@ -29,6 +29,17 @@ def verified_build_job(jobs):
     return next(j for j in jobs if j['name'] == 'binaries / build' and j['conclusion'] == 'success')
 
 
+def pinned_lines(old_core, pins, rebuild):
+    # A plugin that is compiled again may come from a newer source than the one the reused host run saw.
+    lines = [('core commit:', old_core)]
+    for plugin, label, key in (('companions', 'bots commit:', 'bots_sha'),
+                               ('content-scaling', 'scaling commit:', 'scaling_sha'),
+                               ('playerbots', 'squid_sha=', 'squid_sha')):
+        if plugin not in rebuild:
+            lines.append((label, pins[key]))
+    return lines
+
+
 def main():
     repo = os.environ['GITHUB_REPOSITORY']
     run = os.environ['RUN_ID']
@@ -41,13 +52,18 @@ def main():
         if not re.fullmatch('[0-9a-f]{40}', sha):
             raise RuntimeError('Exact source SHAs are required')
     log = subprocess.check_output(['gh', 'run', 'view', run, '--repo', repo, '--job', str(build['id']), '--log'], encoding='utf-8')
-    spec = importlib.util.spec_from_file_location('external_modules', Path(__file__).with_name('prepare-external-modules.py'))
-    external = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(external)
-    if 'external modules identity: ' + external.identity() not in log:
-        raise RuntimeError('Verified binaries do not include the pinned external modules and patches')
-    for label, sha in (('core commit:', os.environ['OLD_CORE']), ('bots commit:', pins['bots_sha']),
-                       ('scaling commit:', pins['scaling_sha']), ('squid_sha=', pins['squid_sha'])):
+    plugin_host = os.environ.get('PLUGIN_HOST') == 'true'
+    rebuild = {item.strip() for item in os.environ.get('REBUILD', '').split(',') if item.strip()}
+    if rebuild and os.environ['OLD_CORE'] != pins['core_sha']:
+        raise RuntimeError('Rebuilding single plugins needs binaries of exactly this core')
+    # A plugin host links no external module: they are inside the plugins, which are checked against the lock.
+    if not plugin_host:
+        spec = importlib.util.spec_from_file_location('external_modules', Path(__file__).with_name('prepare-external-modules.py'))
+        external = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(external)
+        if 'external modules identity: ' + external.identity() not in log:
+            raise RuntimeError('Verified binaries do not include the pinned external modules and patches')
+    for label, sha in pinned_lines(os.environ['OLD_CORE'], pins, rebuild):
         if not re.search(re.escape(label) + r'\s*' + sha + r'\b', log):
             raise RuntimeError('Verified run does not match the requested component pins: ' + label)
     validate_delta(api('repos/Corfirean/azerothcore-wotlk-coa/compare/' + os.environ['OLD_CORE'] + '...' + pins['core_sha']))

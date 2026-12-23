@@ -102,10 +102,12 @@ def collect(folder, lock_path, platform, reports, binary_run):
                                 migrationInventorySha256=report['migrationInventorySha256'],
                                 migrations=report['migrations'], checks=report['checks'])
     else:
-        checks.update(evidence_steps(repo, run_id, {
+        # A run that only compiles plugins again takes the host, and its two checks, from the run that compiled it.
+        checks.update(evidence_steps(repo, os.environ.get('HOST_RUN_ID') or run_id, {
             'build': 'Compile plugin host and SDK in Docker' if lock.get('pluginHost') else 'Compile in Docker',
+            'binary-version': 'Smoke test the binaries (in a clean Ubuntu 26.04 with only the runtime libraries)'}))
+        checks.update(evidence_steps(repo, run_id, {
             'schema-contract': 'Apply release SQL on an isolated database and capture the expected schema',
-            'binary-version': 'Smoke test the binaries (in a clean Ubuntu 26.04 with only the runtime libraries)',
             'module-config-layout': 'Smoke test the final archive, configuration is read from the package layout'}))
     folder.joinpath('release-lock.json').write_bytes(lock_path.read_bytes())
     qualification = {'schema': 1, 'snapshot': lock['snapshot'], 'version': manifest['version'],

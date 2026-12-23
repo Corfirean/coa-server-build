@@ -19,6 +19,12 @@ class BinaryReuse(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 module.verified_build_job(altered)
 
+    def test_rebuilt_plugins_may_have_newer_sources_than_the_host_run(self):
+        pins = {'bots_sha': 'b', 'scaling_sha': 's', 'squid_sha': 'q'}
+        labels = [label for label, _ in module.pinned_lines('c', pins, {'playerbots'})]
+        self.assertEqual(labels, ['core commit:', 'bots commit:', 'scaling commit:'])
+        self.assertEqual(len(module.pinned_lines('c', pins, set())), 4)
+
     def test_identical_sources_reuse_verified_binaries_without_recompilation(self):
         module.validate_delta({'status': 'identical', 'files': []})
 
