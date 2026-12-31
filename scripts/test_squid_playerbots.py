@@ -319,6 +319,26 @@ class IntegrationTests(unittest.TestCase):
                         prepare_playerbots(root, {"mysqlPort": 3307}, mysql)
                     self.assertEqual(any("DROP TABLE" in call for call in calls), not present)
 
+    def test_reborn_schemas_are_accepted(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            sql_root = self.make_enabled_root(root)
+            (root / "Core/configs/worldserver.conf").write_text(
+                'WorldDatabaseInfo = "x;x;x;x;acore_world_reborn"\n'
+                'CharacterDatabaseInfo = "x;x;x;x;acore_characters_reborn"\n'
+            )
+            for kind in ("playerbots", "world", "characters"):
+                base = sql_root / kind / "base"
+                base.mkdir(parents=True, exist_ok=True)
+                (base / "tables.sql").write_text(f"CREATE TABLE {kind}_data(id INT);")
+            imports = []
+            def mysql(sql):
+                if sql.startswith("USE "):
+                    imports.append(sql.split(";", 1)[0])
+                return ""
+            prepare_playerbots(root, {"mysqlPort": 3307}, mysql)
+            self.assertEqual(imports, ["USE `acore_characters_reborn`", "USE `acore_world_reborn`", "USE `acore_playerbots`"])
+
 
 
 

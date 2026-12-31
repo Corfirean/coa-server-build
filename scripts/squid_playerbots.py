@@ -78,7 +78,7 @@ def prepare_playerbots(root, config, mysql):
     schemas = {}
     for kind, key in (("characters", "CharacterDatabaseInfo"), ("world", "WorldDatabaseInfo")):
         schema = world[key].split(";")[-1]
-        if not re.fullmatch(r"acore_(?:world|characters)(?:_wildcard)?", schema):
+        if not re.fullmatch(r"acore_(?:world|characters)(?:_wildcard|_reborn)?", schema):
             raise RuntimeError("Unsupported world/characters database for SQUID Playerbots.")
         schemas[kind] = schema
     schemas["playerbots"] = "acore_playerbots"
