@@ -8,7 +8,7 @@ Published releases and previews. Pre-release entries do not change the stable up
 
 Dates follow GitHub publication (UTC); legacy records retain their archived dates. Newest releases first.
 
-## 0.270101.173 (Pre-release) — 2027-01-01
+## 0.270101.173 — 2027-01-01
 
 - Updated Custom Races to 2.0.8.
 - Updated SQUID Playerbots to 3.7.1.
